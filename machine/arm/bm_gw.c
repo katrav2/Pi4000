@@ -5,7 +5,7 @@
 
 enum { C_INFO = 0, C_SEEK = 2, C_HEAD = 3, C_MOTOR = 6, C_READ = 7, C_STATUS = 9, C_SELECT = 12, C_DESELECT = 13,
        C_BUS = 14, C_RESET = 16, C_PIN = 20, C_NOCLICK = 22 };
-enum { A_OK = 0, A_NOINDEX = 2, A_NOTRK0 = 3, A_NONE = 255 };
+enum { A_OK = 0, A_NOINDEX = 2, A_NOTRK0 = 3, A_BADPIN = 10, A_NONE = 255 };
 
 /* ---- flux to bits ------------------------------------------------------ */
 static void bit(struct gw *g, int v)
@@ -168,7 +168,7 @@ static void restart(struct gw *g)            /* the Amiga keeps its disk, and wa
 {
     if (g->state == GW_DISK) g->had = 1;
     g->state = GW_STARTING;
-    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0;
+    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0; g->probe = 0;
 }
 void gw_init(struct gw *g, const struct gw_io *io, uint8_t *bits)
 {
@@ -211,7 +211,7 @@ void gw_run(struct gw *g, uint32_t ms)
             if (g->ack != A_OK) continue;
             if (g->had) {                                     /* changed meanwhile? to be asked before a step clears it */
                 ASK(1, C_PIN, 34);
-                if (g->ack != A_OK || !g->got[2]) lost(g);
+                if (g->ack != A_BADPIN && (g->ack != A_OK || !g->got[2])) lost(g);
             }
             ASK(0, C_SEEK, 0);
             if (g->ack == A_OK) break;
@@ -225,12 +225,40 @@ void gw_run(struct gw *g, uint32_t ms)
             goto look_for_drive;
         }
         say(g, "drive found (0 A, 1 B)", g->unit, 0, 0);
+        ASK(1, C_PIN, 34);                                    /* only some models can read it: not the F1 */
+        g->nopin = g->ack == A_BADPIN;
+        if (g->nopin) say(g, "no disk change line (pin 34): disks are found by the index pulses", 0, 0, 0);
         g->state = g->had ? GW_DISK : GW_NO_DISK; g->had = 0; g->seen = ms; g->cyl = 0; g->motor = 0; g->idle = ms; g->other = -1;
 
         for (;;) {
+            /* ---- without pin 34: the motor runs for one turn, and the index says if a disk is in ---- */
+            if (g->probe) {
+                ASK(0, C_SELECT, (uint8_t)g->unit);
+                g->probe = g->motor ? 2 : 1;                  /* 2: it was running, and goes on */
+                if (!g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 1); g->motor = 1; }
+                g->nbits = g->nidx = g->end = 0; g->nop = 0; g->since = 0; g->phase = 0; g->clock = g->cell;
+                ASK(0, C_READ, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
+                if (g->ack == A_OK) WAIT(!g->stream);
+                ASK(0, C_STATUS);
+                g->present = g->ack == A_OK && g->nidx >= 1;
+                if (g->probe == 1) {
+                    ASK(0, C_MOTOR, (uint8_t)g->unit, 0);
+                    g->motor = 0;
+                    ASK(0, C_DESELECT);
+                }
+                g->probe = 0; g->seen = ms;
+                if (g->state == GW_NO_DISK && g->present) {
+                    g->state = GW_DISK; g->idle = ms;
+                    say(g, "disk in", 0, 0, 0);
+                    g->io.media(g->io.c, 1);
+                } else if (g->state == GW_DISK && !g->present) gone(g);
+                SLEEP(g->state == GW_NO_DISK ? 2000 : 2);
+                continue;
+            }
             /* ---- no disk: a step tells the drive to look again ---- */
             while (g->state == GW_NO_DISK) {
                 g->other = -1;
+                if (g->nopin) { g->probe = 1; break; }
                 if (g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 0); g->motor = 0; }
                 ASK(0, C_SELECT, (uint8_t)g->unit);
                 if (g->maxcmd >= C_NOCLICK) ASK(0, C_NOCLICK);
@@ -249,6 +277,7 @@ void gw_run(struct gw *g, uint32_t ms)
                 ASK(0, C_DESELECT);
                 SLEEP(1000);
             }
+            if (g->probe) continue;
             /* ---- a disk: what does the Amiga want? ---- */
             {
                 int m = 0, w = g->io.want(g->io.c, &m);
@@ -262,7 +291,9 @@ void gw_run(struct gw *g, uint32_t ms)
                     ASK(0, C_MOTOR, (uint8_t)g->unit, 0);
                     g->motor = 0;
                 }
-                if (ms - g->seen > 700u) {                    /* still in? */
+                if (g->nopin) {                               /* still in? Only the index can say, and the motor must run for it */
+                    if (ms - g->seen > 3000u) { g->probe = 1; continue; }
+                } else if (ms - g->seen > 700u) {             /* still in? */
                     ASK(0, C_SELECT, (uint8_t)g->unit);
                     ASK(1, C_PIN, 34);
                     g->seen = ms;

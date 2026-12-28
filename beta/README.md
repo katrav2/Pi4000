@@ -4,7 +4,8 @@
 PC floppy drive on a [Greaseweazle](https://github.com/keirf/greaseweazle/wiki)
 (issue #54). **Read only:** nothing is ever written to your disks.
 
-So far this has been tested with a simulated drive only, never with a real one.
+So far this has been tested with a simulated drive, and with a Greaseweazle F1
+(firmware 1.6) and a real drive on a Pi 4.
 
 **v1.82-beta2** replaces v1.79-beta1. The drive code is the same, but everything
 from v1.79 to v1.81 is in it now. If you already have the first one, the update
@@ -13,8 +14,8 @@ package is enough.
 ## What you need
 
 - A Raspberry Pi **4** or **400** (Pi 500: should work too). Not the Pi 3 or Zero 2 W.
-- A Greaseweazle (V4, V4.1 or F7) with the **latest firmware**. On the PC:
-  `gw info` shows it, `gw update` updates it.
+- A Greaseweazle (V4, V4.1, F7, F1 Plus or F1) with the **latest firmware**.
+  On the PC: `gw info` shows it, `gw update` updates it.
 - A 3.5" **PC** floppy drive with its cable, and power for the drive. An Amiga
   drive does not work yet: it has no "disk change" signal on pin 34.
 - An 880 KB Amiga disk. HD disks (1.76 MB) are not supported yet.
@@ -38,10 +39,19 @@ package is enough.
 | `no disk` | All is well, the drive is empty |
 | `disk in` | A disk was noticed |
 
+## Greaseweazle F1
+
+The plain F1 (not the F1 Plus) cannot read pin 34 ("disk change") of the
+drive. Pi4000 notices that by itself (`log.txt`: "no disk change line") and
+then finds a disk by its index pulse: the motor turns for a moment every 2
+seconds while the drive is empty, and every 3 seconds while a disk is in and
+the Amiga reads nothing. A disk swapped faster than that is not noticed: leave
+the drive empty for a few seconds between two disks.
+
 ## What to test
 
 1. Workbench or a game starts from the real disk in DF0.
-2. Take the disk out and put another one in: the Amiga notices within about two seconds.
+2. Take the disk out and put another one in: the Amiga notices within about two seconds (F1: about three).
 3. Copy some files from a disk, or show its pictures.
 4. A few original games, also with copy protection. Some will not work yet - tell us which.
 5. Keyboard, mouse and sound while the drive reads.

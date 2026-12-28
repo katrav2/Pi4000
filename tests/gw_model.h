@@ -3,7 +3,7 @@
 #define HZ 72000000u
 static uint8_t adfA[901120], adfB[901120], *disk_in;
 static int chng = 1;                         /* pin 34 says "changed" until a step */
-static int d_unit = -1, d_cyl = 7, d_head, d_motor, d_there = 1, d_fw = 22, bad_track = -1, bad_reads, plain_track = -1, silent;
+static int d_unit = -1, d_cyl = 7, d_head, d_motor, d_there = 1, d_fw = 22, bad_track = -1, bad_reads, plain_track = -1, silent, nopin34;
 static double speed = 1.0, jitter = 0.25;    /* us */
 static uint32_t ms;
 static uint8_t q[1 << 20]; static unsigned qn, qp;
@@ -92,7 +92,7 @@ static void drv_send(void *cx, const uint8_t *b, unsigned n)
     case 13: d_unit = -1; break;
     case 14: CHECK(b[2] == 1); break;
     case 16: d_motor = 0; d_unit = -1; break;
-    case 20: CHECK(b[2] == 34 && here); put(20); put(0); put(disk_in && !chng); return;
+    case 20: CHECK(b[2] == 34 && here); if (nopin34) { put(20); put(10); return; } put(20); put(0); put(disk_in && !chng); return;
     default: ack = 1;
     }
     put(c); put(ack);
