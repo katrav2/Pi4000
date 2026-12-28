@@ -806,6 +806,13 @@ static int sync_hdmi(int ntsc)
 
 #include "bm_quick.h"
 
+/* a real floppy drive on a Greaseweazle in place of DF0 or DF1 (F11 -> Drives,
+   bm-amiga.ini realfloppy=); -1 none. Taken over at the start. */
+static int real_flp = -1, real_flp_boot = -1;
+int  bm_osd_realflp(void) { return real_flp; }
+int  bm_osd_realflp_boot(void) { return real_flp_boot; }
+void bm_osd_realflp_step(int dir) { real_flp = (real_flp + 1 + dir + 3) % 3 - 1; }
+
 static volatile int first_start_pending;   /* v0.91: no data partition - made in bm_cfg_boot_late, on screen */
 
 /* v0.91: Pi4000's own files live in amiga/sys - amiga/ holds only folders */
@@ -919,6 +926,8 @@ static void card_load(void)
         kv_get(ini_text, "maus", c, sizeof c);
         if (c[0]) { int v = 0; for (int j = 0; c[j] >= '0' && c[j] <= '9'; j++) v = v * 10 + (c[j] - '0');
                     if (v >= 25 && v <= 300) bm_mouse_pct = v; }
+        kv_get(ini_text, "realfloppy", c, sizeof c);
+        real_flp = real_flp_boot = ieq(c, "df0") ? 0 : ieq(c, "df1") ? 1 : -1;
         kv_get(ini_text, "turbo", c, sizeof c);
         if (c[0]) floppy_turbo = !(ieq(c, "off") || ieq(c, "0") || ieq(c, "false"));
         kv_get(ini_text, "bluetooth", c, sizeof c);   /* Pi4000: off = radio and UART0 left alone */
@@ -1737,7 +1746,7 @@ static void flp_remember(int drive)
 
 int bm_flp_insert(int i, int drive)
 {
-    if (drive < 0 || drive > 3 || i < 0 || i >= nflp || flp[i].dir) return -1;
+    if (drive < 0 || drive > 3 || drive == real_flp_boot || i < 0 || i >= nflp || flp[i].dir) return -1;
     char p[224];
     scopy(p, flp_dir, sizeof p);
     sappend(p, "/", sizeof p);
@@ -1751,7 +1760,7 @@ int bm_flp_insert(int i, int drive)
 void bm_flp_eject(int drive)
 {
     extern int aga_disk_command(unsigned cmd);
-    if (drive < 0 || drive > 3) return;
+    if (drive < 0 || drive > 3 || drive == real_flp_boot) return;
     bm_adf_flush(drive, 0);
     aga_disk_command(0xE0u | (unsigned)drive);
     drv_path[drive][0] = 0;
@@ -1769,6 +1778,7 @@ const char *bm_flp_path(int drive)
 const char *bm_flp_drive_name(int drive)
 {
     extern int aga_disk_drive_present(int drive);
+    if (drive >= 0 && drive == real_flp_boot) return aga_disk_drive_present(drive) ? "(real disk)" : "(real drive, empty)";
     if (drive < 0 || drive > 3 || !aga_disk_drive_present(drive)) return "";
     const char *p = drv_path[drive], *b = p;
     for (; *p; p++) if (*p == '/') b = p + 1;
@@ -1832,7 +1842,13 @@ void bm_cfg_boot_late(void)
     flp = bm_alloc(FLP_MAX * sizeof *flp);
     flp_buf = bm_alloc(1802240u);
     wb_buf = bm_alloc(1802240u);
+    if (real_flp_boot >= 0) {
+        extern int bm_real_setup(int drive) __attribute__((weak));
+        extern volatile int bm_gw_state __attribute__((weak));
+        if (!&bm_gw_state || !bm_real_setup || real_flp_boot >= nfloppy_boot || bm_real_setup(real_flp_boot)) real_flp_boot = -1;
+    }
     for (int d = 0; d < nfloppy_boot; d++) {
+        if (d == real_flp_boot) continue;            /* the ADF of the .uae stays noted there */
         char v[160], k[8] = "floppy0";
         k[6] = (char)('0' + d);
         kv_get(cfgs[cur_cfg].text, k, v, sizeof v);
@@ -1866,7 +1882,7 @@ int  bm_osd_hdmi_changed(void) { return hdmi_native != hdmi_native_boot; }
 void bm_osd_hdmi_native_set(int on) { if (hdmi_native >= 0) hdmi_native = on >= 0 && on <= 4 && on != 3 ? on : 4; }
 int  bm_osd_needs_restart(void)
 {
-    return sel_cfg != cur_cfg || hd_changed || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot ||
+    return sel_cfg != cur_cfg || hd_changed || real_flp != real_flp_boot || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot ||
            msys.kick != msys_boot.kick || msys.ecs != msys_boot.ecs ||
            msys.ntsc != msys_boot.ntsc || msys.chip_kb != msys_boot.chip_kb || msys.z3_mb != msys_boot.z3_mb;
 }
@@ -2356,6 +2372,7 @@ int bm_osd_save_restart(const int disp[BMD_N])
     {   char b[16]; itoa_s(b, pseudo_pct); kv_set(ini_text, &ini_len, INI_CAP, "pseudostereo", b);
         itoa_s(b, pseudo_ms); kv_set(ini_text, &ini_len, INI_CAP, "stereodelay", b); }
     kv_set(ini_text, &ini_len, INI_CAP, "quickstart", qs_on ? "on" : "off");
+    kv_set(ini_text, &ini_len, INI_CAP, "realfloppy", real_flp < 0 ? "off" : real_flp ? "df1" : "df0");
     kv_set(ini_text, &ini_len, INI_CAP, "turbo", floppy_turbo ? "on" : "off");
     kv_set(ini_text, &ini_len, INI_CAP, "cpu", cpu_speeds[bm_cpu_speed_get(NULL)].key);
     { extern volatile int bm_follow_on; kv_set(ini_text, &ini_len, INI_CAP, "smoothscroll", bm_follow_on == 2 ? "hdmi" : bm_follow_on ? "on" : "off"); }

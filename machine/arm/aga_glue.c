@@ -4052,6 +4052,32 @@ int aga_disk_drive_present(int drive)
         __atomic_load_n(&frf_disk_present[drive],__ATOMIC_ACQUIRE) : 0;
 }
 
+/* ---- Pi4000: a real floppy drive (bm_gw.c, on core 1) in place of an ADF drive ---- */
+static int real_drive = -1;
+static uint8_t *real_store, *real_bits;
+int bm_real_setup(int drive)                 /* before the Amiga runs */
+{
+    if (!aga || drive < 0 || drive >= AGA_MAX_DRIVES) return -1;
+    if (!real_store) real_store = calloc(1, AGA_LIVE_TRACKS * AGA_LIVE_STRIDE);
+    if (!real_bits) real_bits = calloc(1, 2u * 20480u);      /* 2 * GW_RAW */
+    if (!real_store || !real_bits) { kprintf("[GW] out of memory\n"); return -2; }
+    lock();
+    int r = aga_disk_live(aga, drive, real_store);
+    unlock();
+    if (r == 0) real_drive = drive;
+    kprintf("[GW] DF%d: is a real drive, on a Greaseweazle (%d)\n", drive, r);
+    return r;
+}
+uint8_t *bm_real_bits(void) { return real_drive >= 0 ? real_bits : NULL; }
+int bm_real_want(int *motor) { lock(); int t = aga_disk_live_want(aga, real_drive, motor); unlock(); return t; }
+void bm_real_media(int in)
+{
+    lock(); aga_disk_live_media(aga, real_drive, in); unlock();
+    __atomic_store_n(&frf_disk_present[real_drive], (uint8_t)in, __ATOMIC_RELEASE);
+}
+uint8_t *bm_real_room(int t) { lock(); uint8_t *p = aga_disk_live_room(aga, real_drive, t); unlock(); return p; }
+void bm_real_track(int t, unsigned nbits, int good) { lock(); aga_disk_live_track(aga, real_drive, t, nbits, good); unlock(); }
+
 #ifdef FRF_VIRTUAL_AGA
 int aga_boot_insert_adf(int drive, const uint8_t *adf, uint32_t size, int wprot)
 {

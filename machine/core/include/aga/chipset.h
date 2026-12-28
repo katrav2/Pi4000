@@ -243,6 +243,14 @@ int      aga_disk_insert(aga_t *a, int drive, const uint8_t *adf, uint32_t size,
 int      aga_disk_swap(aga_t *a, int drive, const uint8_t *adf, uint32_t size, int wprot); /* disk-change interval, copies */
 
 void     aga_disk_eject(aga_t *a, int drive);
+/* Pi4000: a drive with real disks in it. store: AGA_LIVE_TRACKS * AGA_LIVE_STRIDE bytes, the caller's. Read only. */
+#define AGA_LIVE_TRACKS 168
+#define AGA_LIVE_STRIDE 13312
+int      aga_disk_live(aga_t *a, int drive, uint8_t *store);
+void     aga_disk_live_media(aga_t *a, int drive, int in);
+int      aga_disk_live_want(aga_t *a, int drive, int *motor);              /* a track the Amiga waits for, or -1 */
+uint8_t *aga_disk_live_room(aga_t *a, int drive, int track);               /* where to put it; 0: it is there already */
+void     aga_disk_live_track(aga_t *a, int drive, int track, uint32_t nbits, int good);
 int      aga_disk_inserted(const aga_t *a, int drive);
 int      aga_disk_active(const aga_t *a);
 const uint8_t *aga_disk_image(const aga_t *a, int drive, uint32_t *size, int *dirty);

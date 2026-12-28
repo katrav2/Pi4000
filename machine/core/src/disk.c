@@ -165,6 +165,7 @@ int aga_disk_insert(aga_t *a, int drive, const uint8_t *adf, uint32_t size, int 
     if (!d || drive < 0 || drive >= AGA_MAX_DRIVES) return -1;
     if (size != DSK_DD_SIZE && size != DSK_HD_SIZE) return -2;
     disk_drive_t *dr = &d->drv[drive];
+    if (dr->live) return -5;
     aga_disk_eject(a, drive);
     dr->image = calloc(1, size);
     dr->mfm = calloc(DSK_TRACK_WORDS_HD, sizeof(uint16_t));
@@ -187,6 +188,7 @@ void aga_disk_eject(aga_t *a, int drive)
     disk_t *d = a->dsk;
     if (!d || drive < 0 || drive >= AGA_MAX_DRIVES) return;
     disk_drive_t *dr = &d->drv[drive];
+    if (dr->live) return;            /* a real one: by hand */
     if (dr->image) free(dr->image);
     if (dr->mfm) free(dr->mfm);
     if (dr->pending_image) free(dr->pending_image);
@@ -196,6 +198,96 @@ void aga_disk_eject(aga_t *a, int drive)
     dr->image = NULL; dr->mfm = NULL;
     dr->inserted = 0; dr->mfm_valid = 0; dr->size = 0;
     dr->changed = 1;
+}
+
+/* ---- Pi4000: a real drive ----------------------------------------------- */
+int aga_disk_live(aga_t *a, int drive, uint8_t *store)
+{
+    disk_t *d = a->dsk;
+    if (!d || drive < 0 || drive >= AGA_MAX_DRIVES || !store) return -1;
+    aga_disk_eject(a, drive);
+    disk_drive_t *dr = &d->drv[drive];
+    dr->live_store = store;
+    dr->live = 1;
+    dr->sectors = 11;
+    dr->wprot = 1;
+    return 0;
+}
+void aga_disk_live_media(aga_t *a, int drive, int in)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    if (!dr->live) return;
+    for (int i = 0; i < AGA_LIVE_TRACKS; i++) { dr->live_bits[i] = 0; dr->live_bad[i] = 0; }
+    dr->inserted = in;
+    dr->changed = 1;
+    dr->bitpos = 0; dr->bitcnt = 0; dr->pos = 0;
+}
+static int live_track(const disk_drive_t *dr) { int t = dr->cyl * 2 + dr->side; return t < AGA_LIVE_TRACKS ? t : AGA_LIVE_TRACKS - 1; }
+int aga_disk_live_want(aga_t *a, int drive, int *motor)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    *motor = dr->live && dr->inserted && dr->motor;
+    return *motor && !dr->live_bits[live_track(dr)] ? live_track(dr) : -1;
+}
+uint8_t *aga_disk_live_room(aga_t *a, int drive, int track)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    return dr->live && dr->inserted && track >= 0 && track < AGA_LIVE_TRACKS && !dr->live_bits[track] ?
+           dr->live_store + (uint32_t)track * AGA_LIVE_STRIDE : NULL;
+}
+void aga_disk_live_track(aga_t *a, int drive, int track, uint32_t nbits, int good)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    if (!aga_disk_live_room(a, drive, track) || nbits < 1000 || nbits > AGA_LIVE_STRIDE * 8u) return;
+    dr->live_bad[track] = !good;
+    __atomic_store_n(&dr->live_bits[track], nbits, __ATOMIC_RELEASE);
+}
+static void dma_finished(aga_t *a, disk_drive_t *dr);
+/* bits pass the head, as in Paula: every 16 make a word, and with WORDSYNC on
+   a word starts anew behind each sync, wherever in the turn it comes */
+static void head_bits(aga_t *a, disk_drive_t *dr, int words)
+{
+    disk_t *d = a->dsk;
+    int t = live_track(dr);
+    uint32_t len = __atomic_load_n(&dr->live_bits[t], __ATOMIC_ACQUIRE);
+    int sel = d->selected == (int)(dr - d->drv);
+    if (!len) {                                              /* still on its way: the disk turns, nothing is read */
+        dr->pos += DSK_WORDS_PER_LINE;
+        if (dr->pos >= DSK_TRACK_WORDS_DD) { dr->pos = 0; if (sel && a->hooks.disk_index) a->hooks.disk_index(a->hooks.user, (int)(dr - d->drv)); }
+        return;
+    }
+    const uint8_t *b = dr->live_store + (uint32_t)t * AGA_LIVE_STRIDE;
+    if (dr->bitpos >= len) dr->bitpos = 0;
+    for (int n = words * 16; n > 0; n--) {
+        int dma_ok = d->dma_active && aga_dma_enabled(a, DMAF_DSKEN);
+        if (dma_ok && d->dma_write) {                        /* write protected: the words go nowhere */
+            if (!(n & 15)) { d->dskpt += 2; if (--d->dma_left <= 0) dma_finished(a, dr); }
+        } else {
+            dr->shift = (uint16_t)(dr->shift << 1 | (b[dr->bitpos >> 3] >> (7u - (dr->bitpos & 7u)) & 1));
+            dr->bitcnt++;
+            if (!(dr->bitcnt & 7)) d->dskbytr = 0x8000 | (dr->shift & 0xFF);
+            int hit = dr->shift == d->dsksync, first = hit && !d->synced;
+            d->wordequal = hit;
+            if (dr->bitcnt >= 16) {
+                d->dskdat = dr->shift;
+                if (dma_ok && d->synced) {
+                    chip_wr16(a, d->dskpt, dr->shift);
+                    d->dskpt += 2;
+                    if (--d->dma_left <= 0) dma_finished(a, dr);
+                }
+                dr->bitcnt = 0;
+            }
+            if (hit) {
+                aga_intreq_set(a, INTF_DSKSYN);
+                if (a->adkcon & 0x0400) dr->bitcnt = 0;
+                if (dma_ok && first) d->synced = 1;          /* the sync itself is not stored */
+            }
+        }
+        if (++dr->bitpos >= len) {
+            dr->bitpos = 0;
+            if (sel && a->hooks.disk_index) a->hooks.disk_index(a->hooks.user, (int)(dr - d->drv));
+        }
+    }
 }
 
 /* RC11: a direct ADF replacement skipped the empty-drive interval.
@@ -209,6 +301,7 @@ int aga_disk_swap(aga_t *a, int drive, const uint8_t *adf, uint32_t size, int wp
     if (!d || !adf || drive<0 || drive>=AGA_MAX_DRIVES) return -1;
     if (size!=DSK_DD_SIZE && size!=DSK_HD_SIZE) return -2;
     disk_drive_t *dr=&d->drv[drive];
+    if (dr->live) return -5;
     if (dr->inserted && dr->dirty) return -4;
     /* If empty and no delayed replacement is running, mount immediately
      * (cold boot / first insert). Replacements need an observable gap. */
@@ -306,6 +399,7 @@ unsigned aga_disk_drives(const aga_t *a)
 {
     unsigned m = 0;
     if (a->dsk) for (int i = 0; i < AGA_MAX_DRIVES; i++) {
+        if (a->dsk->drv[i].live) continue;                   /* a real one is heard as it is */
         if (a->dsk->drv[i].motor) m |= 1u << i;
         if (a->dsk->drv[i].inserted) m |= 0x10u << i;
     }
@@ -339,9 +433,12 @@ void aga_disk_cia_prb(aga_t *a, uint8_t prb)
         dr->side = (prb & 0x04) ? 0 : 1;
         if (sel && (old & 1) && !(prb & 1)) {                /* silazni rub STEP-a */
             int at = dr->cyl;
+            if (dr->live && dr->live_bad[live_track(dr)]) {  /* another try when the Amiga comes back */
+                dr->live_bad[live_track(dr)] = 0; dr->live_bits[live_track(dr)] = 0;
+            }
             if (prb & 0x02) { if (dr->cyl > 0) dr->cyl--; }
             else            { if (dr->cyl < DSK_MAX_CYL - 1) dr->cyl++; }
-            if (dr->cyl != at && aga_disk_step_hook) aga_disk_step_hook(i, dr->inserted);
+            if (dr->cyl != at && aga_disk_step_hook && !dr->live) aga_disk_step_hook(i, dr->inserted);
             if (dr->inserted) dr->changed = 0;
         }
     }
@@ -532,6 +629,13 @@ void dsk_line_tick(aga_t *a)
     for (int i=0;i<AGA_MAX_DRIVES;i++) {
         disk_drive_t *dr=&d->drv[i];
         if(!dr->inserted || !dr->motor)continue;
+        if (dr->live) {
+            int w = DSK_WORDS_PER_LINE;
+            if (i == reader && aga_disk_turbo > 1 && d->dma_active && aga_dma_enabled(a, DMAF_DSKEN)) w *= aga_disk_turbo;
+            if (i == reader) head_bits(a, dr, w);
+            else dr->bitpos += (uint32_t)w * 16u;
+            continue;
+        }
         int track=dr->cyl*2+dr->side;
         if(!dr->mfm_valid || dr->mfm_track!=track) {
             encode_track(dr);

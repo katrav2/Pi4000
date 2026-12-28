@@ -1,0 +1,334 @@
+/* bm_gw.c - Pi4000: a real floppy drive on a Greaseweazle. See bm_gw.h.
+ * SPDX-License-Identifier: MIT */
+#include "bm_gw.h"
+#include <string.h>
+
+enum { C_INFO = 0, C_SEEK = 2, C_HEAD = 3, C_MOTOR = 6, C_READ = 7, C_STATUS = 9, C_SELECT = 12, C_DESELECT = 13,
+       C_BUS = 14, C_RESET = 16, C_PIN = 20, C_NOCLICK = 22 };
+enum { A_OK = 0, A_NOINDEX = 2, A_NOTRK0 = 3, A_NONE = 255 };
+
+/* ---- flux to bits ------------------------------------------------------ */
+static void bit(struct gw *g, int v)
+{
+    if (!g->nidx || g->nbits >= GW_RAW * 8u) return;          /* nothing before the first index */
+    uint8_t *p = &g->bits[g->nbits >> 3], m = (uint8_t)(0x80u >> (g->nbits & 7u));
+    if (v) *p |= m; else *p &= (uint8_t)~m;
+    g->nbits++;
+}
+static void pulse(struct gw *g, uint32_t ticks)
+{
+    uint32_t t = g->since + ticks;
+    g->since = 0;
+    if (t > g->hz / 1000u) t = g->hz / 1000u;                 /* a millisecond of nothing is enough */
+    g->phase += (int32_t)(t * 16u);
+    if (g->phase < g->clock / 2) return;                      /* a pulse too early to be one: noise */
+    int zeros = 0;
+    while (g->phase >= g->clock + g->clock / 2) { g->phase -= g->clock; zeros++; bit(g, 0); }
+    g->phase -= g->clock;
+    bit(g, 1);
+    if (zeros <= 3) g->clock += g->phase / (zeros + 1) / (g->tries & 1 ? 40 : 20);    /* in step: follow the disk's speed a little */
+    else g->clock += (g->cell - g->clock) / 10;               /* a gap: back to the middle */
+    int32_t lo = g->cell - g->cell / 10, hi = g->cell + g->cell / 10;
+    if (g->clock < lo) g->clock = lo;
+    if (g->clock > hi) g->clock = hi;
+    /* and the window is moved by a part of what it was off: 60 % keeps up with
+       a disk whose speed wavers, 25 % is not led astray by single pulses -
+       a track with errors is tried both ways */
+    g->phase -= g->phase * (g->tries & 1 ? 25 : 60) / 100;
+}
+static uint32_t n28(const uint8_t *p) { return (uint32_t)(p[0] >> 1) | (uint32_t)(p[1] >> 1) << 7 | (uint32_t)(p[2] >> 1) << 14 | (uint32_t)(p[3] >> 1) << 21; }
+static void flux(struct gw *g, uint8_t b)
+{
+    if (g->nop) {
+        g->op[g->nop++] = b;
+        if (g->op[0] < 255) { g->nop = 0; pulse(g, 250u + (g->op[0] - 250u) * 255u + b - 1u); return; }
+        if (g->nop < 6) return;
+        g->nop = 0;
+        uint32_t n = n28(&g->op[2]);
+        if (g->op[1] == 2) g->since += n;                     /* no pulse for that long */
+        else if (g->op[1] == 1) {                             /* the index, n ticks after the last pulse */
+            if (g->nidx++ == 1) g->end = g->nbits + (g->since + n) * 16u / (uint32_t)g->clock;
+        }
+        return;
+    }
+    if (b == 0) { g->stream = 0; return; }
+    if (b < 250) pulse(g, b);
+    else { g->op[0] = b; g->nop = 1; }
+}
+
+/* ---- one turn, joined where it meets itself ----------------------------- */
+static int at(const uint8_t *b, unsigned i) { return b[i >> 3] >> (7u - (i & 7u)) & 1; }
+static uint32_t w32(const uint8_t *b, unsigned n, unsigned i)   /* 32 bits from bit i, round the turn */
+{
+    uint32_t v = 0;
+    for (int k = 0; k < 32; k++) { v = v << 1 | (uint32_t)at(b, i); if (++i >= n) i -= n; }
+    return v;
+}
+/* From one index to the next is a turn, but only to within a bit or two, and a
+   sector may well lie across it. After the second index the same bits come
+   again: where exactly, says how long the turn is. The turn is then taken from
+   a little after the index to the same place a turn later. What is compared
+   has to be long: an empty sector and the gap behind it look the same every
+   two bits, for 12700 bits. */
+static unsigned join(struct gw *g, uint8_t *b, unsigned nbits, unsigned end)
+{
+    enum { FROM = 128, LEN = 13400, OFF = 40 };
+    if (end < 1000) return 0;
+    if (end > GW_STRIDE * 8u - 64u) return 0;
+    int best = -1, off = 0;
+    unsigned have = nbits > end + FROM + OFF ? nbits - end - FROM - OFF : 0;
+    if (have > LEN) have = LEN;
+    if (have >= 128)
+        for (int o = 0; o <= 2 * OFF; o++) {                  /* 0, 1, -1, 2, -2 ... */
+            int d = o & 1 ? (o + 1) / 2 : -(o / 2), same = 0;
+            for (unsigned i = 0; i < have; i++) same += at(b, FROM + i) == at(b, (unsigned)((int)(end + FROM + i) + d));
+            if (same > best) { best = same; off = d; }
+        }
+    if (best * 10 < (int)have * 9) { off = 0; have = 0; }     /* nothing alike: unformatted, or weak bits */
+    unsigned len = (unsigned)((int)end + off), sh = have ? FROM : 0;
+    if (sh) {                                                 /* b[sh .. sh+len) to the front */
+        for (unsigned i = 0; i < (len + 7u) / 8u; i++) b[i] = b[i + sh / 8u];
+    }
+    (void)g;
+    return len;
+}
+
+/* the good AmigaDOS sectors in a turn; *seen: how many headers there are */
+int gw_sectors(const uint8_t *b, unsigned n, int track, int *seen)
+{
+    uint32_t v = 0, ok = 0; int hdr = 0;
+    if (n < 9000) { *seen = 0; return 0; }
+    v = w32(b, n, n - 32);
+    for (unsigned i = 0; i < n; i++) {
+        v = v << 1 | (uint32_t)at(b, i);
+        if (v != 0x44894489u) continue;
+        unsigned p = (i + 1) % n;
+#define L(k) w32(b, n, (p + (unsigned)(k) * 32u) % n)
+        uint32_t info = (L(0) & 0x55555555u) << 1 | (L(1) & 0x55555555u), sum = 0;
+        if (info >> 24 != 255) continue;
+        for (int k = 0; k < 10; k++) sum ^= L(k);
+        if ((sum & 0x55555555u) != ((L(10) & 0x55555555u) << 1 | (L(11) & 0x55555555u))) { hdr++; continue; }
+        unsigned s = info >> 8 & 255;
+        if (s > 21) continue;
+        hdr++;
+        if ((int)(info >> 16 & 255) != track) continue;       /* another track's: a protection, or the head is not there yet */
+        sum = 0;
+        for (int k = 14; k < 270; k++) sum ^= L(k);
+        if ((sum & 0x55555555u) == ((L(12) & 0x55555555u) << 1 | (L(13) & 0x55555555u))) ok |= 1u << s;
+#undef L
+    }
+    *seen = hdr;
+    int c = 0;
+    for (; ok; ok &= ok - 1) c++;
+    return c;
+}
+
+/* ---- commands ------------------------------------------------------------ */
+static void say(struct gw *g, const char *t, int a, int b, int d) { if (g->io.log) g->io.log(t, a, b, d); }
+static void command(struct gw *g, uint32_t ms, const uint8_t *p, unsigned n, unsigned extra)
+{
+    uint8_t b[16];
+    b[0] = p[0]; b[1] = (uint8_t)(n + 1);
+    for (unsigned i = 1; i < n; i++) b[i + 1] = p[i];
+    g->cmd = p[0]; g->ack = A_NONE; g->need = 2 + extra; g->have = 0;
+    g->busy = 1; g->sent = ms;
+    g->io.send(g->io.c, b, n + 1);
+}
+void gw_rx(struct gw *g, const uint8_t *b, unsigned n, uint32_t ms)
+{
+    while (n) {
+        if (g->stream) { g->sent = ms; flux(g, *b++); n--; continue; }
+        if (!g->busy) return;                                 /* nobody asked */
+        g->got[g->have++] = *b++; n--;
+        if (g->have == 2) {
+            if (g->got[0] != g->cmd) { g->dead = 1; g->busy = 0; return; }
+            g->ack = g->got[1];
+            if (g->ack != A_OK) g->need = 2;                  /* a refusal has nothing more to say */
+        }
+        if (g->have >= 2 && g->have >= g->need) {
+            g->busy = 0;
+            if (g->cmd == C_READ && g->ack == A_OK) g->stream = 1;
+        }
+    }
+}
+
+/* ---- the order of things: a sequence that can wait anywhere ------------- */
+#define WAIT(cond)     do { g->line = __LINE__; __attribute__((fallthrough)); case __LINE__: if (!(cond)) return; } while (0)
+#define ASK(ex, ...)   do { const uint8_t q_[] = { __VA_ARGS__ }; command(g, ms, q_, sizeof q_, ex); WAIT(!g->busy); } while (0)
+#define SLEEP(n)       do { g->t0 = ms; WAIT(ms - g->t0 >= (n)); } while (0)
+/* every new command costs a turn of the loop, not time */
+
+static void gone(struct gw *g)
+{
+    if (g->state == GW_DISK) { g->io.media(g->io.c, 0); say(g, "disk out", 0, 0, 0); }
+    g->state = GW_NO_DISK;
+}
+static void lost(struct gw *g) { if (g->had) { g->had = 0; g->io.media(g->io.c, 0); say(g, "disk out, or another one", 0, 0, 0); } }
+static void restart(struct gw *g)            /* the Amiga keeps its disk, and waits a moment longer */
+{
+    if (g->state == GW_DISK) g->had = 1;
+    g->state = GW_STARTING;
+    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0;
+}
+void gw_init(struct gw *g, const struct gw_io *io, uint8_t *bits)
+{
+    memset(g, 0, sizeof *g);
+    g->io = *io; g->bits = bits;
+    g->state = GW_STARTING;
+}
+
+void gw_run(struct gw *g, uint32_t ms)
+{
+    if (g->dead || ((g->busy || g->stream) && ms - g->sent > 6000u)) {      /* an answer that never came, or the wrong one */
+        say(g, "no answer, starting again (command, dead)", g->cmd, g->dead, 0);
+        restart(g);
+        g->t0 = ms; g->line = -1;
+    }
+    switch (g->line) {
+    case -1:
+        if (ms - g->t0 < 1000u) return;
+        /* fall through */
+    case 0:
+        ASK(32, C_INFO, 0);
+        if (g->ack == A_OK) {
+            const uint8_t *r = g->got + 2;
+            g->major = r[0]; g->minor = r[1]; g->maxcmd = r[3];
+            g->hz = (uint32_t)r[4] | (uint32_t)r[5] << 8 | (uint32_t)r[6] << 16 | (uint32_t)r[7] << 24;
+            say(g, "firmware, model", g->major, g->minor, r[8]);
+        }
+        if (g->ack != A_OK || !g->got[4] || g->maxcmd < C_PIN || g->hz < 1000000u || g->hz > 400000000u) {
+            lost(g);
+            g->state = GW_OLD_FIRMWARE;                       /* or in its update mode */
+            say(g, "firmware too old, or in update mode", g->major, g->minor, g->maxcmd);
+            WAIT(0);
+        }
+        g->cell = (int32_t)((uint64_t)g->hz * 32u / 1000000u);  /* 2 us */
+        ASK(0, C_RESET);
+        ASK(0, C_BUS, 1);                                     /* as a PC's floppy cable: drive A after the twist, B before it */
+    look_for_drive:
+        for (g->unit = 0; g->unit < 2; g->unit++) {
+            ASK(0, C_SELECT, (uint8_t)g->unit);
+            if (g->ack != A_OK) continue;
+            if (g->had) {                                     /* changed meanwhile? to be asked before a step clears it */
+                ASK(1, C_PIN, 34);
+                if (g->ack != A_OK || !g->got[2]) lost(g);
+            }
+            ASK(0, C_SEEK, 0);
+            if (g->ack == A_OK) break;
+            ASK(0, C_DESELECT);
+        }
+        if (g->unit == 2) {
+            lost(g);
+            if (g->state != GW_NO_DRIVE) say(g, "no drive answers", 0, 0, 0);
+            g->state = GW_NO_DRIVE;
+            SLEEP(5000);
+            goto look_for_drive;
+        }
+        say(g, "drive found (0 A, 1 B)", g->unit, 0, 0);
+        g->state = g->had ? GW_DISK : GW_NO_DISK; g->had = 0; g->seen = ms; g->cyl = 0; g->motor = 0; g->idle = ms; g->other = -1;
+
+        for (;;) {
+            /* ---- no disk: a step tells the drive to look again ---- */
+            while (g->state == GW_NO_DISK) {
+                g->other = -1;
+                if (g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 0); g->motor = 0; }
+                ASK(0, C_SELECT, (uint8_t)g->unit);
+                if (g->maxcmd >= C_NOCLICK) ASK(0, C_NOCLICK);
+                if (g->maxcmd < C_NOCLICK || g->ack != A_OK) {
+                    ASK(0, C_SEEK, (uint8_t)(g->cyl ? 0 : 1));
+                    if (g->ack == A_OK) g->cyl = !g->cyl;
+                }
+                ASK(1, C_PIN, 34);
+                if (g->ack == A_OK && g->got[2]) {
+                    g->state = GW_DISK; g->idle = g->seen = ms;
+                    say(g, "disk in", 0, 0, 0);
+                    g->io.media(g->io.c, 1);
+                    break;
+                }
+                if (g->ack != A_OK) { say(g, "pin 34 (disk change) cannot be read", g->ack, 0, 0); }
+                ASK(0, C_DESELECT);
+                SLEEP(1000);
+            }
+            /* ---- a disk: what does the Amiga want? ---- */
+            {
+                int m = 0, w = g->io.want(g->io.c, &m);
+                if (w >= 0) { g->other = -1; g->track = w; }
+                else if (g->other >= 0 && g->io.room(g->io.c, g->other)) g->track = g->other;     /* the other side, while the head is there */
+                else { g->track = -1; g->other = -1; }
+                if (m || g->track >= 0) g->idle = ms;
+            }
+            if (g->track < 0) {
+                if (g->motor && ms - g->idle > 2500u) {       /* the Amiga's motor has been off for a while */
+                    ASK(0, C_MOTOR, (uint8_t)g->unit, 0);
+                    g->motor = 0;
+                }
+                if (ms - g->seen > 700u) {                    /* still in? */
+                    ASK(0, C_SELECT, (uint8_t)g->unit);
+                    ASK(1, C_PIN, 34);
+                    g->seen = ms;
+                    if (g->ack != A_OK || !g->got[2]) { gone(g); SLEEP(700); continue; }
+                    if (!g->motor) ASK(0, C_DESELECT);
+                }
+                SLEEP(2);
+                continue;
+            }
+            /* ---- read it ---- */
+            ASK(0, C_SELECT, (uint8_t)g->unit);
+            if (!g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 1); g->motor = 1; }     /* it waits until the disk is up to speed */
+            if (g->cyl != g->track >> 1) {
+                ASK(0, C_SEEK, (uint8_t)(g->track >> 1));
+                if (g->ack != A_OK) {                         /* some drives end before cylinder 83 */
+                    uint8_t *r = g->io.room(g->io.c, g->track);
+                    say(g, "seek refused (cylinder, answer)", g->track >> 1, g->ack, 0);
+                    if (r) { memset(r, 0xAA, 12500); g->io.track(g->io.c, g->track, 100000, 0); }
+                    ASK(0, C_SEEK, 0);
+                    g->cyl = 0;
+                    continue;
+                }
+                g->cyl = g->track >> 1;
+            }
+            ASK(0, C_HEAD, (uint8_t)(g->track & 1));
+            ASK(1, C_PIN, 34);                                /* changed since? then it is another disk's track */
+            g->seen = ms;
+            if (g->ack == A_OK && !g->got[2]) { gone(g); SLEEP(700); continue; }
+            g->best = -1; g->best_bits = 0;
+            for (g->tries = 0; g->tries < 4; g->tries++) {
+                g->nbits = g->nidx = g->end = 0; g->nop = 0; g->since = 0; g->phase = 0; g->clock = g->cell;
+                {   /* until the second index and 27.5 ms more, for join() */
+                    uint32_t l = g->hz / 1000u * 55u / 2u;
+                    ASK(0, C_READ, 0, 0, 0, 0, 2, 0, (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)(l >> 16), (uint8_t)(l >> 24));
+                }
+                if (g->ack == A_OK) WAIT(!g->stream);
+                ASK(0, C_STATUS);
+                g->reads++;
+                if (g->ack == A_NOINDEX) break;
+                if (g->ack == A_OK && g->nidx >= 2) {
+                    unsigned n = join(g, g->bits, g->nbits, g->end);
+                    if (n) {
+                        int seen, ok = gw_sectors(g->bits, n, g->track, &seen);
+                        int score = seen ? ok : 99;           /* not AmigaDOS: there is nothing to check */
+                        if (score > g->best) {
+                            g->best = score; g->best_bits = n;
+                            memcpy(g->bits + GW_RAW, g->bits, (n + 7u) / 8u);
+                        }
+                        if (score >= 11) break;
+                    }
+                }
+                g->retries++;
+            }
+            if (g->ack == A_NOINDEX) { gone(g); SLEEP(700); continue; }
+            {
+                uint8_t *r = g->io.room(g->io.c, g->track);
+                if (g->best < 0) say(g, "track unreadable (track, answer)", g->track, g->ack, 0);
+                else if (g->best < 11) say(g, "track read with errors (track, good sectors)", g->track, g->best, 0);
+                if (r) {
+                    if (g->best < 0) { memset(r, 0xAA, 12500); g->best_bits = 100000; }
+                    else memcpy(r, g->bits + GW_RAW, (g->best_bits + 7u) / 8u);
+                    g->io.track(g->io.c, g->track, g->best_bits, g->best >= 11);
+                }
+                g->other = g->other < 0 ? g->track ^ 1 : -1;
+            }
+            g->idle = ms;
+        }
+    }
+}

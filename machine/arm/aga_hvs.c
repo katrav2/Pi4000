@@ -2203,7 +2203,7 @@ enum { OI_SCAN, OI_SHAPE, OI_MASK, OI_LOOK, OI_SIZE, OI_SCALE, OI_BRIGHT, OI_GAM
        OI_NFLOPPY, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_HDINFO, OI_KBINFO, OI_KBTIME, OI_PICLOCK, OI_FLTURBO, OI_HDMIMODE,
        OI_PAD_INFO, OI_PAD_PORT, OI_PAD_FIRE, OI_PAD_FIRE2, OI_PAD_UP, OI_PAD_AUTO, OI_PAD_RATE, OI_KB_AUTO, OI_PAD_HELD, OI_PI_TEMP, OI_STEREO, OI_MOUSE_SPEED, OI_AFILTER, OI_HDFNEW, OI_PI_MHZ, OI_AUDCH, OI_EMURAM, OI_CPUSPEED, OI_CD0, OI_RCTRL,
        OI_BT_STATE, OI_BT_SCAN, OI_BT_DEV0, OI_BT_DEV1, OI_BT_DEV2, OI_BT_DEV3, OI_BT_PAIRED,
-       OI_WLAN_ON, OI_WLAN_NET, OI_WLAN_STATE, OI_WLAN_ADDR, OI_WLAN_SMB, OI_WLAN_SMBPW, OI_WLAN_AMIGA, OI_CD0AUTO, OI_PAD_MENU, OI_CHIPSPEED, OI_USB, OI_USBAUTO, OI_FLSOUND, OI_CDMUSIC, OI_FOLLOW, OI_PAD_DEF, OI_PP_SET, OI_PP_SAVE, OI_PP_DEL, OI_QUICK,
+       OI_WLAN_ON, OI_WLAN_NET, OI_WLAN_STATE, OI_WLAN_ADDR, OI_WLAN_SMB, OI_WLAN_SMBPW, OI_WLAN_AMIGA, OI_CD0AUTO, OI_PAD_MENU, OI_CHIPSPEED, OI_USB, OI_USBAUTO, OI_FLSOUND, OI_CDMUSIC, OI_FOLLOW, OI_PAD_DEF, OI_PP_SET, OI_PP_SAVE, OI_PP_DEL, OI_QUICK, OI_REALFLP,
        OI_PAD_CD32, OI_PSEUDO, OI_PSDELAY,
        OI_PS_DEV, OI_PS_ALL, OI_PS_UP, OI_PS_DOWN, OI_PS_LEFT, OI_PS_RIGHT, OI_PS_S, OI_PS_E, OI_PS_W, OI_PS_N,
        OI_PS_L1, OI_PS_R1, OI_PS_L2, OI_PS_R2, OI_PS_L3, OI_PS_R3, OI_PS_SELECT, OI_PS_START, OI_PS_HOME, OI_PS_RESET,
@@ -2220,7 +2220,7 @@ static const char *const osd_label[OI_N] = {
     "Floppy drives", "DH0", "DH1", "DH2", "DH3", "Driver", "Keyboard info", "Times (ms)", "Pi clock", "Floppy turbo", "HDMI output",
     "Controller", "Amiga port", "Fire", "Fire 2", "Jump", "Autofire", "Autofire rate", "Keyboard autofire", "Buttons held", "Temperature", "Stereo", "Mouse speed", "Audio filter", "New hard disk", "Clock (measured)", "Sound channels", "Emu68 RAM", "CPU speed", "CD0", "Right Ctrl",
     "Bluetooth", "Search controllers", "Found 1", "Found 2", "Found 3", "Found 4", "Paired",
-    "WLAN", "Network", "Status", "File page", "Share", "Share password", "Amiga in network", "CD0 automatic", "Menu button", "Chip RAM speed", "USB stick", "USB automatic", "Floppy sounds", "CD music", "Smooth scrolling", "Set to default", "My setup", "Save setup as", "Delete my setup", "Quick start",
+    "WLAN", "Network", "Status", "File page", "Share", "Share password", "Amiga in network", "CD0 automatic", "Menu button", "Chip RAM speed", "USB stick", "USB automatic", "Floppy sounds", "CD music", "Smooth scrolling", "Set to default", "My setup", "Save setup as", "Delete my setup", "Quick start", "Real floppy",
     "CD32 pad", "Pseudo stereo", "Stereo delay",
     "Device", "Assign all", "Up", "Down", "Left", "Right", "Cross / A", "Circle / B", "Square / X", "Triangle / Y",
     "L1", "R1", "L2", "R2", "L3 (stick)", "R3 (stick)", "Select", "Start", "Home / PS", "Remove setup",
@@ -2238,7 +2238,7 @@ static const char *const osd_label_de[OI_N] = {
     "Diskettenlaufwerke", "DH0", "DH1", "DH2", "DH3", "Treiber", "Tastatur-Info", "Zeiten (ms)", "Pi-Takt", "Disketten-Turbo", "HDMI-Ausgabe",
     "Controller", "Amiga-Port", "Feuer", "Feuer 2", "Springen", "Dauerfeuer", "Dauerfeuer-Rate", "Tastatur-Dauerfeuer", "Gedrueckt", "Temperatur", "Stereo", "Maus-Tempo", "Audiofilter", "Neue Festplatte", "Takt (gemessen)", "Tonkanaele", "Emu68-RAM", "CPU-Tempo", "CD0", "Rechte Strg",
     "Bluetooth", "Controller suchen", "Gefunden 1", "Gefunden 2", "Gefunden 3", "Gefunden 4", "Gekoppelt",
-    "WLAN", "Netzwerk", "Status", "Dateiseite", "Freigabe", "Freigabe-Passwort", "Amiga im Netz", "CD0 automatisch", "Menue-Taste", "Chip-RAM-Tempo", "USB-Stick", "USB automatisch", "Floppy-Geraeusche", "CD-Musik", "Ruhiges Scrollen", "Standard setzen", "Mein Setup", "Setup speichern", "Mein Setup weg", "Schnellstart",
+    "WLAN", "Netzwerk", "Status", "Dateiseite", "Freigabe", "Freigabe-Passwort", "Amiga im Netz", "CD0 automatisch", "Menue-Taste", "Chip-RAM-Tempo", "USB-Stick", "USB automatisch", "Floppy-Geraeusche", "CD-Musik", "Ruhiges Scrollen", "Standard setzen", "Mein Setup", "Setup speichern", "Mein Setup weg", "Schnellstart", "Echtes Laufwerk",
     "CD32-Pad", "Pseudo-Stereo", "Stereo-Verzoeg.",
     "Geraet", "Alle zuweisen", "Hoch", "Runter", "Links", "Rechts", "Kreuz / A", "Kreis / B", "Quadrat / X", "Dreieck / Y",
     "L1", "R1", "L2", "R2", "L3 (Stick)", "R3 (Stick)", "Select", "Start", "Home / PS", "Setup loeschen",
@@ -2388,7 +2388,7 @@ static const uint8_t *osd_bt_rows(int *n)
 static int osd_bt_forget;           /* Gekoppelt: second Enter forgets them all */
 static int osd_hd_scanned;          /* amiga/hdf + amiga/hdd read once per menu opening */
 /* like BMCA: how many floppy drives, and DH0-DH3 (an image, a folder or off) */
-static const uint8_t osd_list_drives[] = { OI_NFLOPPY, OI_FLTURBO, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_CD0, OI_CD0AUTO,
+static const uint8_t osd_list_drives[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_CD0, OI_CD0AUTO,
                                            OI_USB, OI_USBAUTO, OI_HDINFO, OI_HDFNEW };   /* v1.57: the USB stick */
 /* Pi 3 and Zero 2 W: no USB0: (their USB stack has no sticks for the Amiga yet) - the two rows are left out */
 static const uint8_t osd_list_drives_nousb[] = { OI_NFLOPPY, OI_FLTURBO, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_CD0, OI_CD0AUTO,
@@ -3264,6 +3264,22 @@ static void osd_value_text(int item, char *buf)
         *p = 0;
         return;
     }
+    case OI_REALFLP: {   /* DF0 or DF1 is a real drive (bm_gw.c): and what is with it */
+        extern int bm_osd_realflp(void), bm_osd_realflp_boot(void);
+        extern volatile int bm_gw_state __attribute__((weak));
+        static char t[48];
+        int v = bm_osd_realflp(), b = bm_osd_realflp_boot(), e = osd_en(), st = &bm_gw_state ? bm_gw_state : 0;
+        static const char *const en[6] = { "not found", "starting", "old firmware", "no drive", "no disk", "disk in" };
+        static const char *const de[6] = { "nicht gefunden", "startet", "Firmware alt", "kein Laufwerk", "leer", "Diskette drin" };
+        const char *x = v != b ? (e ? "restart" : "Neustart") : v < 0 ? "" : (e ? en : de)[st >= 0 && st < 6 ? st : 0];
+        const char *a = v < 0 ? (e ? "Off" : "Aus") : v ? "DF1" : "DF0";
+        int k = 0;
+        while (*a) t[k++] = *a++;
+        if (*x) { t[k++] = ' '; t[k++] = '('; while (*x) t[k++] = *x++; t[k++] = ')'; }
+        t[k] = 0;
+        s = t;
+        break;
+    }
     case OI_FLTURBO: s = bm_osd_turbo() ? (osd_en() ? "On" : "An") : (osd_en() ? "Off" : "Aus"); break;
     case OI_PICLOCK: {           /* "80% (960 MHz)" */
         char *p = osd_num(buf, bm_osd_clock_pct());
@@ -3439,6 +3455,7 @@ static void osd_change(int item, int dir)
         bm_osd_kbjoy_set((dir < 0 ? prev : next)[bm_osd_kbjoy()]); return;
     }
     case OI_PICLOCK: bm_osd_clock_set(bm_osd_clock_pct() + 10 * dir); return;
+    case OI_REALFLP: { extern void bm_osd_realflp_step(int); bm_osd_realflp_step(dir); return; }
     case OI_FLTURBO: bm_osd_turbo_set(!bm_osd_turbo()); return;
     case OI_HDMIMODE: {   /* v1.15: Automatisch, 720p, 1080p, the monitor's own - in that order */
         static const int ord[4] = { 4, 2, 0, 1 };
@@ -3564,7 +3581,8 @@ static const uint8_t *osd_cat_list(int cat, int *n)
     case OI_CAT_MENU:    *n = (int)sizeof osd_list_menu;    return osd_list_menu;
     case OI_CAT_DRIVES: {
         extern volatile int bm_usb_host;              /* v1.57: USB0: only where there is one */
-        if (!bm_usb_host) { *n = (int)sizeof osd_list_drives_nousb; return osd_list_drives_nousb; }
+        extern volatile int bm_gw_state __attribute__((weak));     /* the Greaseweazle's driver: Pi 4, 400, 500 */
+        if (!bm_usb_host || !&bm_gw_state) { *n = (int)sizeof osd_list_drives_nousb; return osd_list_drives_nousb; }
         *n = (int)sizeof osd_list_drives;  return osd_list_drives;
     }
     case OI_CAT_PAD:
@@ -3691,6 +3709,10 @@ static void flp_enter(void)
         return;
     }
     int e = flp_entry(flp_row);
+    {   /* the real drive: disks go in and out by hand */
+        extern int bm_osd_realflp_boot(void);
+        if (flp_drive == bm_osd_realflp_boot() && (e == FLP_EJECT || (e >= 0 && !bm_flp_is_dir(e)))) { flp_msg = -6; return; }
+    }
     if (e == FLP_EJECT) {
         if (aga_disk_drive_dirty(flp_drive)) { flp_msg = -2; return; }
         bm_flp_eject(flp_drive);
@@ -4524,6 +4546,7 @@ static void flp_draw(const struct osd_fb *f)
         flp_msg == -2 ? (en ? "Disk was written - it stays in" : "Diskette beschrieben - bleibt drin") :
         flp_msg == -20? (en ? "SD card busy - press F12 again" : "SD-Karte belegt - F12 nochmal") :
         flp_msg == -1 ? (en ? "Could not read the image" : "Image konnte nicht gelesen werden") :
+        flp_msg == -6 ? (en ? "A real drive: change the disk by hand" : "Echtes Laufwerk: Diskette von Hand wechseln") :
         flp_msg == -3 ? (en ? "Could not save" : "Konnte nicht speichern") :
         NULL;
     int yb = y + h - ch - ch / 2;

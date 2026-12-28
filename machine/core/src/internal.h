@@ -160,6 +160,15 @@ typedef struct disk_drive {
     uint32_t  pending_size;
     uint32_t  swap_lines;
     int       pending_wprot;
+    /* Pi4000: a real drive (bm_gw.c). Its tracks come in one by one, as the
+       bits of a turn; live_bits 0: not there yet, and nothing passes the head */
+    int       live;
+    uint8_t  *live_store;             /* AGA_LIVE_TRACKS * AGA_LIVE_STRIDE bytes */
+    volatile uint32_t live_bits[168];
+    uint8_t   live_bad[168];          /* read with errors: read again when the Amiga comes back to it */
+    uint32_t  bitpos;
+    uint16_t  shift;
+    int       bitcnt;
 } disk_drive_t;
 
 typedef struct disk {

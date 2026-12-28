@@ -70,6 +70,20 @@ void bm_pi_reboot(void) { kprintf("REBOOT\n"); for (;;) ; }
 static int board_up(void);
 static uintptr_t controller_at(unsigned n);
 static int controller_up(uintptr_t b) { (void)b; return 0; }
+/* a Greaseweazle, when QEMU is given one: the Amiga reads the disk from end to end */
+static uint8_t real_bits_[2 * 20480], real_store[13312];
+static int real_t = -1, real_n;
+uint8_t *bm_real_bits(void) { return real_bits_; }
+int bm_real_want(int *motor) { *motor = real_t >= 0; return real_t; }
+void bm_real_media(int in) { kprintf("DISK %d\n", in); real_t = in ? 0 : -1; real_n = 0; }
+uint8_t *bm_real_room(int t) { return t == real_t ? real_store : 0; }
+int gw_sectors(const uint8_t *b, unsigned n, int track, int *seen);
+void bm_real_track(int t, unsigned nbits, int good)
+{
+    int seen, ok = gw_sectors(real_store, nbits, t, &seen);
+    if (good && ok == 11) real_n++; else kprintf("BAD TRACK %d: %u bits, %d of 11\n", t, nbits, ok);
+    if (++real_t == 160) { kprintf("TRACKS %d\n", real_n); real_t = -1; }
+}
 #include "../../machine/arm/bm_xhci.c"
 
 static int board_up(void)                    /* what a PC's BIOS does: find, place, switch on */

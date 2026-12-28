@@ -634,9 +634,10 @@ if(AGA_PISTORM)
             target_sources(Emu68.elf PRIVATE
                 ${AGA_PISTORM}/arm/bm_xhci.c
                 ${AGA_PISTORM}/arm/bm_msc.c
+                ${AGA_PISTORM}/arm/bm_gw.c
                 ${CMAKE_SOURCE_DIR}/src/frf_usb/native/frf_native_keyboard.c)
             target_include_directories(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/frf_usb/native ${CMAKE_SOURCE_DIR}/src/frf_usb)
-            set_source_files_properties(${AGA_PISTORM}/arm/bm_xhci.c ${AGA_PISTORM}/arm/bm_msc.c
+            set_source_files_properties(${AGA_PISTORM}/arm/bm_xhci.c ${AGA_PISTORM}/arm/bm_msc.c ${AGA_PISTORM}/arm/bm_gw.c
                 PROPERTIES COMPILE_FLAGS "-Wno-unused-parameter -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
         endif()
         # v1.28: WLAN (bm_wlan.c) and the network on it (bm_net.c, lwIP - BSD)

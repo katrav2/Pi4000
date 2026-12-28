@@ -16,5 +16,5 @@ open(sys.argv[2],'w',encoding='utf-8').write(s)
 PY
 gcc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=alignment -DBM_USB_PAD -DBM_XHCI_HOST_TEST '-DASMSTUB(...)=((void)0)' -include stdarg.h \
     -I"$T" -I"$A/arm" -I"$here/../stub" -I"$A/Emu68/include" -I"$A/Emu68/src/frf_usb/native" -I"$A/Emu68/src/frf_usb" \
-    -o "$T/t" "$here/xhci_test.c" "$A/Emu68/src/frf_usb/tinyusb/frf_r19_hid_descriptor.c" "$A/Emu68/src/frf_usb/native/frf_native_keyboard.c" "$A/arm/bm_msc.c" -ffunction-sections -Wl,--gc-sections
+    -o "$T/t" "$here/xhci_test.c" "$A/Emu68/src/frf_usb/tinyusb/frf_r19_hid_descriptor.c" "$A/Emu68/src/frf_usb/native/frf_native_keyboard.c" "$A/arm/bm_msc.c" "$A/arm/bm_gw.c" -ffunction-sections -Wl,--gc-sections
 "$T/t" "$@"
