@@ -3,10 +3,10 @@
  * DrawBridge, also "Arduino Amiga Floppy Disk Reader/Writer", by Rob Smith: an
  * Arduino (Nano or Pro Mini, with an FTDI USB serial chip at 2 Mbaud) between
  * the USB port and a PC floppy drive. Unlike a Greaseweazle it sends no flux
- * times: it sorts each pulse into 01, 001 or 0001 itself and sends those, four
- * to a byte. This file is the order of things (is there a drive, is there a
- * disk, which track does the Amiga want) and the way from those bytes to a
- * turn of MFM bits. Without any hardware in it: bm_xhci.c brings the bytes,
+ * times: it sorts each pulse into 01, 001 or 0001 itself and sends those, two
+ * to a byte, in a stream that says where the index is. This file is the
+ * order of things (is there a drive, is there a disk, which track does the
+ * Amiga want) and the way from those bytes to a turn of MFM bits. Without any hardware in it: bm_xhci.c brings the bytes,
  * disk.c takes the tracks, tests/test_db.c runs it on the PC.
  *
  * Written anew from what the protocol is, as FloppyBridge and the DrawBridge
@@ -15,7 +15,7 @@
 #define BM_DB_H
 #include <stdint.h>
 #include "bm_gw.h"                           /* enum gw_state, struct gw_io, GW_RAW, gw_sectors() */
-#define DB_RAW 14336u                        /* bytes: the 111104 bits the firmware reads, and room */
+#define DB_RAW 14336u                        /* bytes: a turn from the index and 10000 bits more, and room */
 struct db {
     struct gw_io io;
     int line;                                /* where the sequence goes on */
@@ -24,14 +24,16 @@ struct db {
     /* the command under way */
     uint8_t cmd, got[8], win[5];
     unsigned need, have;
-    int busy, sync, dead, had, stream, kicks;
+    int busy, sync, dead, had, stream, ending, kicks, hp;
+    unsigned sbyte; uint8_t codes;
     /* the adapter and the drive */
     int major, minor, adv;                   /* adv: the "advanced" build that reads pin 34 */
     uint8_t flags;
     int motor, cyl, track, tries, other;
     /* a track */
     uint8_t *bits;                           /* DB_RAW bytes of this turn, then GW_RAW on: the best so far */
-    unsigned nbits, best_bits; int best;
+    unsigned nbits, best_bits, idx[2]; int best, nidx, enough, noidx;
+    uint32_t t1;
     uint32_t reads, retries;
 };
 void db_init(struct db *g, const struct gw_io *io, uint8_t *bits);     /* plugged in; bits: 2 * GW_RAW bytes */

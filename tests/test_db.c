@@ -1,8 +1,9 @@
 /* Pi4000: a real floppy drive on a DrawBridge (machine/arm/bm_db.c) and the
  * way its tracks take through disk.c - against a made-up Arduino with its
  * firmware's commands: tracks begin anywhere and are as long as the drive's
- * speed makes them, so that sectors lie across the index; a read without a
- * disk never ends, as with the real firmware. SPDX-License-Identifier: MIT */
+ * speed makes them, so that sectors lie across the index; the stream comes in
+ * real time, its index only to within a group of codes; '^' may say "no
+ * disk" once with a disk in. SPDX-License-Identifier: MIT */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,7 @@
 #define CHECK(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 /* ---- the drive and the Arduino ---- */
 static uint8_t adfA[901120], adfB[901120], *disk_in;
-static int d_there = 1, d_adv, d_minor = 9, d_on, d_cyl = -1, d_head, bad_track = -1, bad_reads, hung, turn_add, hang_next;
+static int d_there = 1, d_adv, d_minor = 9, d_on, d_cyl = -1, d_head, bad_track = -1, bad_reads, turn_add, liar, streams;
 static uint32_t ms, booting, resets, seeks, reads_;
 static uint8_t q[1 << 20]; static unsigned qn, qp;
 static void put(int b) { if (qp == qn) qp = qn = 0; CHECK(qn < sizeof q); q[qn++] = (uint8_t)b; }
@@ -39,31 +40,40 @@ static void make_track(int t)                /* as trackdisk writes it, begun an
     }
     while (tn < 100000u + (unsigned)turn_add - (unsigned)(t * 37 % 900)) tbit(tn & 1);
 }
-static void read_track(void)                 /* from the index: 111104 bits as 2-bit codes, then 0 */
+/* the stream: 'F' (pairs, four codes) or '{' (two codes a byte), 2 us a cell */
+static int st_on, st_hp, st_track = -1, st_spoil, st_codes[4], st_n, st_idx;
+static unsigned st_pos, st_zeros;
+static void st_code(int c)
 {
-    reads_++;
+    st_codes[st_n++] = c;
+    if (st_n < (st_hp ? 4 : 2)) return;
+    if (st_hp) { put(st_codes[0] << 6 | st_codes[1] << 4 | st_codes[2] << 2 | st_codes[3]); put((st_idx ? 0x80 : 0) | 0x20); }
+    else put((st_idx ? 0x80 : 0) | st_codes[0] << 5 | st_codes[1] << 3 | 4);
+    st_n = 0; st_idx = 0;
+}
+static void st_tick(void)                    /* one ms of the disk turning: 500 cells */
+{
+    if (!st_on) return;
     int t = d_cyl * 2 + d_head;
-    make_track(t);
-    unsigned shift = (unsigned)(t * 7919) % tn, zeros = 0, total = 0;
-    int spoil = t == bad_track && bad_reads-- > 0 ? 30000 : -1;
-    uint8_t out = 0; int k = 0;
-    for (unsigned i = 0; total < 111104u; i++) {
-        unsigned b = (i + shift) % tn;
+    if (!disk_in) { for (int i = 0; i < 125; i++) st_code(0); return; }       /* no pulses: 000 codes, no index */
+    if (t != st_track) { make_track(t); st_track = t; st_pos = (unsigned)(t * 7919) % tn; st_zeros = 0; }
+    for (int k = 0; k < 500; k++) {
+        unsigned b = st_pos;
         int one = tb[b >> 3] >> (7 - (b & 7)) & 1;
-        if (spoil >= 0 && (int)i > spoil && (int)i < spoil + 40) one = i % 3 == 0;
-        if (!one) { zeros++; continue; }
-        int c = zeros < 1 ? 1 : zeros > 3 ? 3 : (int)zeros;
-        total += (unsigned)c + 1; zeros = 0;
-        out = (uint8_t)(out << 2 | c);
-        if (++k == 4) { put(out ? out : 3); out = 0; k = 0; }
+        if (st_spoil && b > 30000 && b < 30040) one = b % 3 == 0;
+        if (++st_pos >= tn) { st_pos = 0; st_idx = 1; }
+        if (!one) { if (++st_zeros == 4) { st_code(0); st_zeros = 1; } continue; }
+        st_code(st_zeros < 1 ? 1 : (int)st_zeros); st_zeros = 0;
     }
-    put(0);
-    ms += 100 + 222;                         /* half a turn to the index, then 1.11 turns */
 }
 static int wait_ = 0, digits[2], nd;
 static void fw_byte(int c)
 {
-    if (hung || ms < booting) return;
+    if (ms < booting) return;
+    if (st_on) {                             /* any byte ends it */
+        st_on = 0; put('X'); put('Y'); put('Z'); put(c); put('1');
+        return;
+    }
     if (wait_ == '#') {
         digits[nd++] = c;
         if (nd < 2) return;
@@ -73,29 +83,29 @@ static void fw_byte(int c)
         if (d_cyl < 0) d_cyl = 0;
         seeks++; ms += 3 * abs(cy - d_cyl); d_cyl = cy; put('1'); return;
     }
-    if (wait_ == '<') {
-        wait_ = 0;
-        CHECK(c == 1);
-        if (!disk_in || hang_next) { hung = 1; hang_next = 0; return; }        /* it waits for the index, for ever */
-        read_track(); return;
-    }
     switch (c) {
     case 'x': break;
     case '?': put('1'); put('V'); put('1'); put(d_adv ? ',' : '.'); put('0' + d_minor); break;
-    case '@': CHECK(d_minor >= 9); put('1'); put(1 | 64 | (d_adv ? 2 : 0)); put(0); put(25); break;
+    case '@': CHECK(d_minor >= 9); put('1'); put(1 | 64 | (d_adv ? 2 : 4)); put(0); put(25); break;
     case '.': if (!d_there) { ms += 7600; put('0'); } else { ms += 4 * (d_cyl < 0 ? 80 : d_cyl); d_cyl = 0; put('1'); } break;
     case '#': wait_ = '#'; nd = 0; break;
     case '[': d_head = 1; put('1'); break;
     case ']': d_head = 0; put('1'); break;
     case '+': if (!d_on) ms += 750; d_on = 1; put('1'); break;
     case '-': d_on = 0; put('1'); break;
-    case '^': { int in = disk_in && d_there; if (!d_adv) ms += in ? 10 : d_on ? 216 : 1000; put(in ? '1' : '#'); put('#'); break; }
-    case '<': if (!d_on) { put('0'); break; } put('1'); wait_ = '<'; break;
+    case '^': { int in = disk_in && d_there && !(liar && liar-- == 1); if (!d_adv) ms += in ? 10 : d_on ? 216 : 1000; put(in ? '1' : '#'); put('#'); break; }
+    case 'F': case '{':
+        if (!d_on) { put('0'); break; }
+        CHECK((c == 'F') == (d_minor >= 9));     /* 'F' when the firmware has it; a Plus never begins '{' */
+        put('1'); st_on = 1; st_hp = c == 'F'; st_n = 0; st_idx = 0; st_track = -1; reads_++; streams++;
+        st_spoil = d_cyl * 2 + d_head == bad_track && bad_reads-- > 0;      /* this whole read is spoilt */
+        if (st_hp) put(0xC3);
+        break;
     default: put('!');
     }
 }
 static void drv_send(void *cx, const uint8_t *b, unsigned n) { (void)cx; for (unsigned i = 0; i < n; i++) fw_byte(b[i]); }
-static void drv_reset(void *cx) { (void)cx; resets++; hung = 0; d_on = 0; d_cyl = -1; wait_ = 0; qn = qp = 0; booting = ms + 1500; }
+static void drv_reset(void *cx) { (void)cx; resets++; st_on = 0; d_on = 0; d_cyl = -1; wait_ = 0; qn = qp = 0; booting = ms + 1500; }
 /* ---- the Amiga ---- */
 void aga_logf(aga_t *a, const char *f, ...) { (void)a; (void)f; }
 int aga_dma_enabled(const aga_t *a, uint16_t b) { (void)a; (void)b; return 1; }
@@ -117,6 +127,7 @@ static void run(uint32_t n)
         static uint32_t before; if (before && ms > before) lines += (ms - before) * 15.625;       /* time a command took passes for the Amiga too */
         before = ms;
         for (; lines >= 1; lines--) dsk_line_tick(&A);
+        st_tick();
         for (int k = 0; k < 8; k++) {
             if (qp < qn) { unsigned c = qn - qp < 62 ? qn - qp : 62; uint8_t p[64]; memcpy(p, q + qp, c); qp += c; db_rx(&G, p, c, ms); }
             db_run(&G, ms);
@@ -173,12 +184,13 @@ int main(void)
         static uint8_t raw[DB_RAW];
         disk_in = adfA;
         for (int add = -3000; add <= 3000; add += 750) {
-            turn_add = add; d_cyl = 10; d_head = 1; qn = qp = 0; read_track();
-            struct db t = { 0 }; t.bits = raw;
-            for (unsigned i = 0; i + 1 < qn; i++) db_code(&t, q[i]);
-            CHECK(db_turn(raw, t.nbits) == tn);
+            turn_add = add; make_track(21);
+            unsigned n = tn + 11000u, sh = 21u * 7919u % tn;
+            memset(raw, 0, sizeof raw);
+            for (unsigned i = 0; i < n; i++) { unsigned b = (i + sh) % tn; if (tb[b >> 3] >> (7 - (b & 7)) & 1) raw[i >> 3] |= (uint8_t)(0x80 >> (i & 7)); }
+            CHECK(db_turn(raw, n) == tn);
         }
-        turn_add = 0; qn = qp = 0; reads_ = 0;
+        turn_add = 0;
     }
     disk_in = 0; booting = 1500;
     db_init(&G, &io, bits);
@@ -213,14 +225,15 @@ int main(void)
     bad_track = -1;
     /* idle: the motor stops, the disk is still seen */
     prbw(0xff); prbw(0xf7); prbw(0xff); run(8000); CHECK(!d_on && G.state == GW_DISK); prbw(0x77);
-    /* pulled out while idle, and while the firmware reads: it hangs, is started again, and the Amiga is not left waiting */
+    /* pulled out while idle, and while the Amiga reads: a stream without an index, then '^' */
     prbw(0xff); disk_in = 0; run(5000); CHECK(G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));
     disk_in = adfA; run(3000); prbw(0x77); CHECK(track_ok(adfA, 77));
-    media_n = 0; hang_next = 1; seek(90); dma(12800, 1, 0x10000, 3000); disk_in = 0; run(16000);
-    CHECK(resets == 1 && G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));
+    media_n = 0; seek(90); disk_in = 0; dma(12800, 1, 0x10000, 3000); run(3000);
+    CHECK(resets == 0 && G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0) && !st_on);
     disk_in = adfB; run(4000); CHECK(G.state == GW_DISK && track_ok(adfB, 90));
-    /* the same disk stays in while it hangs: the Amiga notices nothing */
-    media_n = 0; hang_next = 1; seek(100); run(16000); CHECK(resets == 2 && G.state == GW_DISK && media_n == 0 && track_ok(adfB, 100));
+    /* one wrong "no disk" from '^' while idle: the Amiga notices nothing */
+    prbw(0xff); prbw(0xf7); prbw(0xff); media_n = 0; liar = 1; run(4000); CHECK(!liar && G.state == GW_DISK && media_n == 0);
+    prbw(0x77); CHECK(track_ok(adfB, 100) && resets == 0);
     /* the build that reads pin 34: nothing spins while it looks */
     prbw(0xff); d_adv = 1; disk_in = 0; db_init(&G, &io, bits); io_media(0, 0); drv_reset(0); run(6000);
     CHECK(G.adv && G.state == GW_NO_DISK);
@@ -229,6 +242,9 @@ int main(void)
     /* no drive on the cable; a drive appears; an old firmware */
     d_there = 0; db_init(&G, &io, bits); drv_reset(0); run(12000); CHECK(G.state == GW_NO_DRIVE);
     d_there = 1; disk_in = adfA; run(9000); CHECK(G.state == GW_DISK);
+    /* firmware 1.8: no 'F' yet, the older stream '{' */
+    d_minor = 8; db_init(&G, &io, bits); io_media(0, 0); drv_reset(0); run(6000); CHECK(G.state == GW_DISK && !G.hp);
+    prbw(0x77); for (int t = 0; t < 160; t += 13) CHECK(track_ok(adfA, t)); prbw(0xff); prbw(0xf7); prbw(0xff);
     d_minor = 7; db_init(&G, &io, bits); drv_reset(0); run(4000); CHECK(G.state == GW_OLD_FIRMWARE); d_minor = 9;
     /* an Arduino that is still in its boot loader for a while */
     db_init(&G, &io, bits); drv_reset(0); booting = ms + 6000; run(12000); CHECK(G.state == GW_DISK);

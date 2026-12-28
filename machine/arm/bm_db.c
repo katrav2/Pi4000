@@ -6,9 +6,16 @@
  *   '.'        to cylinder 0                  '#' nn  to cylinder nn (two digits)
  *   '[' ']'    upper (1) / lower (0) side     '+' '-' motor on (waits 750 ms) / off
  *   '^'        is a disk in: '1' or '#', then write protection ('1' or '#')
- *   '<' 1      a track from the index: '1', then bytes of four 2-bit codes
- *              (1: 01, 2: 001, 3: 0001), 0 at the end, 111104 bits in all
- *   'x'        nothing: ends a stream, and is ignored otherwise
+ *   'F'        since 1.9 (flag bit 0): a stream until a byte comes: '1', 0xC3,
+ *              then pairs: four 2-bit codes (1: 01, 2: 001, 3: 0001, 0: 000 -
+ *              no pulse for 8 us), and the index (bit 7) with a speed that is
+ *              not used here. It never waits for a pulse: with no disk in, it
+ *              sends 0 codes and no index. FloppyBridge takes it too.
+ *   '{'        the same for older firmware: one byte, the index (bit 7) and
+ *              two codes (bits 6-5, 4-3). A DrawBridge Plus never begins it.
+ *   'x'        ends a stream: "XYZx1" follows; ignored otherwise
+ * As FloppyBridge (WinUAE) does, a disk that went is noticed by a stream
+ * without index, and only then asked for with '^'.
  * SPDX-License-Identifier: MIT */
 #include "bm_db.h"
 #include <string.h>
@@ -21,23 +28,38 @@ static void db_bit(struct db *g, int v)
     if (v) *p |= m; else *p &= (uint8_t)~m;
     g->nbits++;
 }
-static void db_code(struct db *g, uint8_t b)
+static void db_seq(struct db *g, int c)
 {
-    for (int i = 6; i >= 0; i -= 2) {
-        int c = b >> i & 3;
-        if (!c) { for (int k = 0; k < 4; k++) db_bit(g, 0); continue; }      /* not sent by the firmware, but counted as FloppyBridge does */
-        for (int k = 0; k < c; k++) db_bit(g, 0);
-        db_bit(g, 1);
+    if (!c) { for (int k = 0; k < 3; k++) db_bit(g, 0); return; }          /* 000, as FloppyBridge counts it */
+    for (int k = 0; k < c; k++) db_bit(g, 0);
+    db_bit(g, 1);
+}
+static void db_stream(struct db *g, uint8_t c)            /* one byte of the stream */
+{
+    uint8_t codes = c;
+    int n = 2, shift = 5;
+    if (g->hp) {                                              /* 'F': 0xC3, then codes and index by turns */
+        if (g->sbyte++ == 0) return;
+        if (!(g->sbyte & 1)) { g->codes = c; return; }      /* 2, 4 ...: the codes; 3, 5 ...: their index and speed */
+        codes = g->codes; n = 4; shift = 6;
     }
+    if (c & 0x80) {
+        if (!g->nidx) g->nbits = 0;                           /* the turn begins at the first index */
+        if (g->nidx < 2) g->idx[g->nidx] = g->nbits;
+        g->nidx++;
+    }
+    if (!g->nidx) return;
+    for (int i = 0; i < n; i++) db_seq(g, codes >> (shift - 2 * i) & 3);
+    if ((g->nidx >= 2 && g->nbits >= g->idx[1] + 10000u) || g->nbits >= DB_BITS - 16u) g->enough = 1;
 }
 /* ---- one turn ------------------------------------------------------------
-   The bits begin at the index and go on for about 1.11 turns, but where the
-   second index came is not said. The turn is as long as the distance at which
-   the bits after the start come again. Where several distances fit (a gap or
-   an empty sector looks the same every two bits), they differ only inside
-   that even pattern, and the one nearest to 100000 bits (300 rpm) is taken.
-   The turn is then moved to the front, from a little after the index, so
-   that its seam lies where both turns were seen to agree. */
+   The bits begin at an index and go on past the next one. The turn is as
+   long as the distance at which the bits after the start come again. Where
+   several distances fit (a gap or an empty sector looks the same every two
+   bits), they differ only inside that even pattern, and the one nearest to
+   where the index came is taken. The turn is then moved to the front, from a
+   little after the index, so that its seam lies where both turns were seen
+   to agree. */
 static uint32_t g32(const uint8_t *b, unsigned i)
 {
     const uint8_t *p = b + (i >> 3);
@@ -46,7 +68,7 @@ static uint32_t g32(const uint8_t *b, unsigned i)
 }
 /* An AmigaDOS sector header seen in both turns gives the length to the bit;
    the comparison below is for the rest, and for tracks of other kinds. */
-static unsigned by_headers(const uint8_t *b, unsigned n)
+static unsigned by_headers(const uint8_t *b, unsigned n, unsigned lo, unsigned hi)
 {
     enum { MAXH = 32 };
     unsigned pos[MAXH]; uint32_t inf[MAXH]; int nh = 0;
@@ -63,33 +85,37 @@ static unsigned by_headers(const uint8_t *b, unsigned n)
     }
     for (int i = 0; i < nh; i++)
         for (int j = i + 1; j < nh; j++)
-            if (inf[i] == inf[j] && pos[j] - pos[i] >= 96000u && pos[j] - pos[i] <= 104000u) return pos[j] - pos[i];
+            if (inf[i] == inf[j] && pos[j] - pos[i] >= lo && pos[j] - pos[i] <= hi) return pos[j] - pos[i];
     return 0;
 }
-unsigned db_turn(const uint8_t *b, unsigned n)
+#define FROM 256u
+static unsigned turn_in(const uint8_t *b, unsigned n, unsigned lo, unsigned hi, unsigned mid)
 {
-    enum { FROM = 256, LO = 96000, HI = 104000, MID = 100000 };
-    if (n < FROM + LO + 1024) return 0;
-    unsigned h = by_headers(b, n);
+    if (n < FROM + lo + 1024u) return 0;
+    unsigned h = by_headers(b, n, lo, hi);
     if (h) return h;
-    unsigned room = n > FROM + HI + 1024u ? n - FROM - HI : n - FROM - LO;   /* the same length for every distance */
+    unsigned room = n > FROM + hi + 1024u ? n - FROM - hi : n - FROM - lo;   /* the same length for every distance */
     unsigned words = (room > 7600u ? 7600u : room) / 32u, best = ~0u, len = 0;
     uint32_t first = g32(b, FROM);
-    for (unsigned l = LO; l <= HI && FROM + l + words * 32u <= n; l++) {
+    for (unsigned l = lo; l <= hi && FROM + l + words * 32u <= n; l++) {
         if (g32(b, FROM + l) != first) continue;
         unsigned bad = 0;
         for (unsigned k = 1; k < words && bad <= best; k++) bad += (unsigned)__builtin_popcount(g32(b, FROM + 32u * k) ^ g32(b, FROM + l + 32u * k));
-        int d = (int)l - MID, dl = (int)len - MID;
+        int d = (int)l - (int)mid, dl = (int)len - (int)mid;
         if (bad < best || (bad == best && (d < 0 ? -d : d) < (dl < 0 ? -dl : dl))) { best = bad; len = l; }
     }
     if (!len || best * 10u > words * 32u) return 0;          /* nothing alike: unformatted, or weak bits */
     return len;
 }
-static unsigned db_join(uint8_t *b, unsigned n)
+unsigned db_turn(const uint8_t *b, unsigned n) { return turn_in(b, n, 96000u, 104000u, 100000u); }
+/* The stream says where the index came, to within the two codes of a byte
+   (up to 8 bits): the comparison around it finds the turn to the bit, so
+   that a sector across the index stays whole. */
+static unsigned db_join(uint8_t *b, unsigned n, unsigned idx)
 {
-    unsigned len = db_turn(b, n);
-    if (!len) return n > 100000u ? 100000u : n;               /* as it is: the Amiga looks for its syncs anyway */
-    for (unsigned i = 0; i < (len + 7u) / 8u; i++) b[i] = b[i + 256u / 8u];
+    unsigned len = idx > 64u ? turn_in(b, n, idx - 64u, idx + 64u, idx) : 0;
+    if (!len) return idx;                                     /* unformatted or weak: from index to index, as it is */
+    for (unsigned i = 0; i < (len + 7u) / 8u; i++) b[i] = b[i + FROM / 8u];
     return len;
 }
 /* ---- commands ------------------------------------------------------------ */
@@ -106,7 +132,9 @@ void db_rx(struct db *g, const uint8_t *b, unsigned n, uint32_t ms)
         uint8_t c = *b++;
         if (g->stream) {
             g->sent = ms;
-            if (c) db_code(g, c); else g->stream = 0;
+            if (!g->ending) { db_stream(g, c); continue; }
+            memmove(g->win, g->win + 1, 4); g->win[4] = c;    /* after 'x': the rest of the stream, then "XYZx1" */
+            if (g->win[0] == 'X' && g->win[1] == 'Y' && g->win[2] == 'Z' && g->win[4] == '1') g->stream = g->ending = 0;
             continue;
         }
         if (g->sync) {                                        /* "1V1.9" somewhere in what comes */
@@ -123,7 +151,7 @@ void db_rx(struct db *g, const uint8_t *b, unsigned n, uint32_t ms)
         if (g->have == 1 && c != '1') g->need = 1;            /* a refusal has nothing more to say */
         if (g->have >= g->need) {
             g->busy = 0;
-            if (g->cmd == '<' && g->got[0] == '1') g->stream = 1;
+            if ((g->cmd == '{' || g->cmd == 'F') && g->got[0] == '1') { g->stream = 1; g->sbyte = 0; }
         }
     }
 }
@@ -147,11 +175,11 @@ void db_init(struct db *g, const struct gw_io *io, uint8_t *bits)
 }
 void db_run(struct db *g, uint32_t ms)
 {
-    if (g->dead || ((g->busy || g->stream) && !g->sync && ms - g->sent > 10000u)) {    /* an answer that never came: a track read without a disk waits for ever */
+    if (g->dead || ((g->busy || g->stream) && !g->sync && ms - g->sent > (g->ending ? 1500u : 10000u))) {     /* an answer that never came */
         db_say(g, "no answer, starting again (command, dead)", g->cmd, g->dead, 0);
         if (g->state == GW_DISK) g->had = 1;
         g->state = GW_STARTING;
-        g->busy = g->stream = g->sync = g->dead = 0;
+        g->busy = g->stream = g->sync = g->dead = g->ending = 0;
         if (g->io.reset) g->io.reset(g->io.c);
         g->t0 = ms; g->line = -1;
     }
@@ -168,7 +196,7 @@ void db_run(struct db *g, uint32_t ms)
             DWAIT(!g->sync || ms - g->sent > 500u);
             if (!g->sync) break;
             g->sync = g->busy = 0;
-            if (g->kicks == 16) {                             /* 8 s without "1V": once more from the start */
+            if (g->kicks == 6) {                              /* 3 s without "1V": once more from the start */
                 db_say(g, "no answer to '?'", 0, 0, 0);
                 if (g->io.reset) g->io.reset(g->io.c);
                 g->kicks = 0;
@@ -187,6 +215,7 @@ void db_run(struct db *g, uint32_t ms)
             DASK(4, '@');
             if (YES) g->flags = g->got[1];
         }
+        g->hp = g->flags & 1;
     look_for_drive:
         DASK(1, '.');                                         /* to cylinder 0: no drive, no track 0 */
         if (!YES) {
@@ -230,10 +259,14 @@ void db_run(struct db *g, uint32_t ms)
                     DASK(1, '-');
                     g->motor = 0;
                 }
-                if (ms - g->seen > (g->adv ? 700u : 3000u)) { /* still in? Without pin 34 the firmware spins the disk for it */
+                if (ms - g->seen > (g->adv ? 500u : 3000u)) { /* still in? Without pin 34 the firmware spins the disk for it */
                     DASK(2, '^');
                     g->seen = ms;
-                    if (!DISK_IN) { db_gone(g); continue; }
+                    if (!DISK_IN) {                           /* asked again at once: a single '#' has been seen with a disk in */
+                        DSLEEP(100);
+                        DASK(2, '^');
+                        if (!DISK_IN) { db_gone(g); continue; }
+                    }
                 }
                 DSLEEP(2);
                 continue;
@@ -253,18 +286,22 @@ void db_run(struct db *g, uint32_t ms)
                 g->cyl = g->track >> 1;
             }
             DASK(1, (uint8_t)(g->track & 1 ? '[' : ']'));
-            DASK(2, '^');                                     /* a track read without a disk would never end */
-            g->seen = ms;
-            if (!DISK_IN) { db_gone(g); continue; }
-            g->best = -1; g->best_bits = 0;
+            g->best = -1; g->best_bits = 0; g->noidx = 0;
             for (g->tries = 0; g->tries < 4; g->tries++) {
-                g->nbits = 0;
-                DASK(1, '<', 1);
-                if (YES) DWAIT(!g->stream);
-                g->reads++;
+                g->nbits = 0; g->nidx = 0; g->enough = 0;
+                DASK(1, (uint8_t)(g->hp ? 'F' : '{'));
                 if (!YES) break;
+                g->t1 = ms;
+                DWAIT(g->enough || ms - g->t1 > 1200u);       /* two turns and a bit; none at all without an index */
+                {   static const uint8_t x = 'x';
+                    memset(g->win, 0, sizeof g->win);
+                    g->ending = 1; g->sent = ms;
+                    g->io.send(g->io.c, &x, 1); }
+                DWAIT(!g->stream);
+                g->reads++;
+                if (g->nidx < 2) { g->noidx = 1; break; }
                 {
-                    unsigned n = db_join(g->bits, g->nbits);
+                    unsigned n = db_join(g->bits, g->nbits, g->idx[1]);
                     int seen, ok = n >= 9000u ? gw_sectors(g->bits, n, g->track, &seen) : (seen = 0, -1);
                     int score = ok < 0 ? -1 : seen ? ok : 99;  /* not AmigaDOS: there is nothing to check */
                     if (score > g->best) {
@@ -274,6 +311,12 @@ void db_run(struct db *g, uint32_t ms)
                     if (score >= 11) break;
                 }
                 g->retries++;
+            }
+            g->seen = ms;
+            if (g->noidx) {                                   /* no index: is the disk still in? */
+                DASK(2, '^');
+                if (!DISK_IN) { db_say(g, "no index, no disk (track)", g->track, 0, 0); db_gone(g); continue; }
+                db_say(g, "no index (track)", g->track, 0, 0);
             }
             {
                 uint8_t *r = g->io.room(g->io.c, g->track);
