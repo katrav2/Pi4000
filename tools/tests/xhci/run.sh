@@ -19,6 +19,6 @@ sed 's/__asm__ volatile/ASMSTUB/g' "$A/arm/pi500_xhci.h" > "$T/pi500_xhci.h"
 for V in "" "-DAGA_PI5=1 -DPI500_XHCI_BOARD=1 -DDMA_BUS=0"; do
 gcc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -fno-sanitize=alignment $V -DBM_USB_PAD -DBM_XHCI_HOST_TEST '-DASMSTUB(...)=((void)0)' -include stdarg.h \
     -I"$T" -I"$A/arm" -I"$here/../stub" -I"$A/Emu68/include" -I"$A/Emu68/src/frf_usb/native" -I"$A/Emu68/src/frf_usb" \
-    -o "$T/t" "$here/xhci_test.c" "$A/Emu68/src/frf_usb/tinyusb/frf_r19_hid_descriptor.c" "$A/Emu68/src/frf_usb/native/frf_native_keyboard.c" "$A/arm/bm_msc.c" "$A/arm/bm_gw.c" -ffunction-sections -Wl,--gc-sections
+    -o "$T/t" "$here/xhci_test.c" "$A/Emu68/src/frf_usb/tinyusb/frf_r19_hid_descriptor.c" "$A/Emu68/src/frf_usb/native/frf_native_keyboard.c" "$A/arm/bm_msc.c" "$A/arm/bm_gw.c" "$A/arm/bm_db.c" -ffunction-sections -Wl,--gc-sections
 "$T/t" "$@"
 done
