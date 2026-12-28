@@ -357,9 +357,16 @@ does not start with this image.
 
 Test code, merged from the branch `beta/greaseweazle` of the original project
 (issue #54): DF0 or DF1 can be a real 3.5" PC floppy drive on a
-[Greaseweazle](https://github.com/keirf/greaseweazle/wiki) (V4, V4.1 or F7) in
-a USB port. Pi 4, 400 and 500 only. **Read only:** nothing is ever written to
-the disks; 880 KB Amiga disks only, no HD disks. F11 → Drives → **Real floppy**.
+[Greaseweazle](https://github.com/keirf/greaseweazle/wiki) (V4, V4.1, F7, F1
+Plus, and in this fork the plain F1) in a USB port. Pi 4, 400 and 500 only.
+**Read only:** nothing is ever written to the disks; 880 KB Amiga disks only,
+no HD disks. F11 → Drives → **Real floppy**.
+
+The plain Greaseweazle F1 cannot read pin 34 (disk change) of the drive: Pi4000
+then turns the motor for a moment every few seconds and looks for the index
+pulse; a disk swapped within 3 seconds is not noticed. Tested on a Pi 4 with an
+F1, firmware 1.6.
+
 Setup, what the menu shows and what to test: [beta/README.md](beta/README.md).
 
 ## Status

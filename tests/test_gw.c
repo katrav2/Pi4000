@@ -155,6 +155,17 @@ int main(void)
         printf("  pulses off by up to %.1f us: %d of 440 sectors, %u reads repeated\n", jitter, g, G.retries);
         CHECK(jitter > .5 || g == 440);
     }
+    /* a Greaseweazle F1 cannot read pin 34: disks are found by the index pulses */
+    jitter = .25; prbw(0xff); run(4000);
+    nopin34 = 1; disk_in = 0; gw_init(&G, &io, bits); io_media(0, 0); run(5000);
+    CHECK(G.nopin && G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0) && !d_motor);
+    disk_in = adfA; run(5000); CHECK(G.state == GW_DISK && aga_disk_inserted(&A, 0)); prbw(0xff); prbw(0x77);
+    for (int t = 0; t < 160; t += 7) { seek(t); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, t, 0x10000, 12800) == 11); }
+    run(6000); CHECK(G.state == GW_DISK);                    /* idle: still found */
+    disk_in = 0; run(6000); CHECK(G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));
+    disk_in = adfB; run(5000); seek(21); CHECK(G.state == GW_DISK && dma(12800, 1, 0x10000, 6000) && good_sectors(adfB, 21, 0x10000, 12800) == 11);
+    disk_in = 0; seek(90); dma(12800, 1, 0x10000, 1500); run(6000); CHECK(G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));     /* pulled out while reading */
+    nopin34 = 0;
     puts("real floppy drive: ok");
     return 0;
 }
