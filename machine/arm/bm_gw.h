@@ -25,6 +25,7 @@ struct gw_io {
     uint8_t *(*room)(void *c, int track);    /* where to put one that is not there yet, 0: not needed any more */
     void (*track)(void *c, int track, unsigned nbits, int good);    /* it is there */
     void (*log)(const char *what, int a, int b, int d);
+    void (*reset)(void *c);                  /* start the adapter again (DrawBridge: DTR); may be 0 */
 };
 
 struct gw {

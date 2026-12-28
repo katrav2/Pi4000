@@ -884,8 +884,11 @@ static void bm_usb_name(const char *v, const char *p)
 
 /* ---- a Greaseweazle: a real floppy drive (bm_gw.c), read only --------------
    A serial device (CDC): two bulk endpoints. One request a packet, or the end
-   of an answer that fills its last packet would wait for more. */
+   of an answer that fills its last packet would wait for more.
+   A DrawBridge (bm_db.c) comes the same way: an Arduino behind an FTDI chip,
+   whose packets each begin with two bytes of line status. */
 #include "bm_gw.h"
+#include "bm_db.h"
 #define GWU_N 60
 static struct {
     int on, slot, in_dci, out_dci, in_bad, out_bad;
@@ -896,6 +899,8 @@ static struct {
     uint32_t mps, at, oat;
     uint64_t retry;
     struct gw gw;
+    int db;                                  /* 1: a DrawBridge */
+    struct db dbs;
     uint8_t *bits;
 } gwu;
 volatile int bm_gw_state;                    /* for the menu: enum gw_state */
@@ -920,6 +925,16 @@ static void gwu_media(void *c, int in) { (void)c; bm_real_media(in); }
 static uint8_t *gwu_room(void *c, int t) { (void)c; return bm_real_room(t); }
 static void gwu_track(void *c, int t, unsigned n, int g) { (void)c; bm_real_track(t, n, g); }
 static void gwu_log(const char *w, int a, int b, int d) { LOG("[GW] %s: %d %d %d\n", w, a, b, d); }
+static void dbu_log(const char *w, int a, int b, int d) { LOG("[DB] %s: %d %d %d\n", w, a, b, d); }
+static void dbu_reset(void *c)               /* DTR off and on again: the Arduino starts anew (its reset hangs on DTR) */
+{
+    (void)c;
+    control(&gwu.d, 0x40, 1, 0x0100, 0, 0, 0);
+    mdelay(10);
+    control(&gwu.d, 0x40, 1, 0x0101, 0, 0, 0);
+}
+static int gwu_state(void) { return gwu.db ? gwu.dbs.state : gwu.gw.state; }
+static int gwu_had(void) { return gwu.db ? gwu.dbs.had : gwu.gw.had; }
 static void gwu_ask(uint32_t i)              /* packet i of the ring of requests */
 {
     uint64_t a = dma_addr(gwu.ibuf + i * gwu.mps);
@@ -937,7 +952,9 @@ static void gwu_event(uint32_t slot, uint32_t dci, uint32_t code, uint32_t left)
     if ((int)dci == gwu.in_dci) {
         if (code == 1 || code == 13) {
             uint32_t n = gwu.mps - (left < gwu.mps ? left : gwu.mps);
-            gw_rx(&gwu.gw, gwu.ibuf + gwu.at * gwu.mps, n, gwu_ms());
+            const uint8_t *p = gwu.ibuf + gwu.at * gwu.mps;
+            if (!gwu.db) gw_rx(&gwu.gw, p, n, gwu_ms());
+            else if (n > 2) db_rx(&gwu.dbs, p + 2, n - 2, gwu_ms());     /* FTDI: modem and line status first */
             gwu_ask(gwu.at);
             ring_db((uint32_t)gwu.slot, (uint32_t)gwu.in_dci);
             if (++gwu.at >= GWU_N) gwu.at = 0;
@@ -953,23 +970,24 @@ static void gwu_service(void)
         if (gwu.in_bad) {
             /* the requests still in the ring are let go of: from its start, all of them again */
             ring_init_at(&gwu.rin, gwu.rin_mem, 64, 1);
-            if (ep_restart(gwu.slot, gwu.in_dci, &gwu.rin)) { gwu.in_bad = 0; gwu.gw.dead = 1; gwu_ask_all(); }
+            if (ep_restart(gwu.slot, gwu.in_dci, &gwu.rin)) { gwu.in_bad = 0; gwu.gw.dead = gwu.dbs.dead = 1; gwu_ask_all(); }
         }
-        if (gwu.out_bad && ep_restart(gwu.slot, gwu.out_dci, &gwu.rout)) { gwu.out_bad = 0; gwu.gw.dead = 1; }
+        if (gwu.out_bad && ep_restart(gwu.slot, gwu.out_dci, &gwu.rout)) { gwu.out_bad = 0; gwu.gw.dead = gwu.dbs.dead = 1; }
         return;
     }
-    gw_run(&gwu.gw, gwu_ms());
-    bm_gw_state = gwu.gw.state;
+    if (gwu.db) db_run(&gwu.dbs, gwu_ms()); else gw_run(&gwu.gw, gwu_ms());
+    bm_gw_state = gwu_state();
 }
 static void gwu_gone(void)
 {
-    if (gwu.gw.state == GW_DISK || gwu.gw.had) bm_real_media(0);
+    if (gwu_state() == GW_DISK || gwu_had()) bm_real_media(0);
     gwu.on = 0; bm_gw_state = GW_NONE;
     LOG("[GW] unplugged\n");
 }
 static int gwu_probe(struct dev *d, const uint8_t *c, uint32_t total, uint8_t cfgval, uint32_t route, int tt_slot, uint16_t vid, uint16_t pid)
 {
-    if (vid != 0x1209 || (pid != 0x4d69 && pid != 0x0001)) return 0;
+    int db = vid == 0x0403 && (pid == 0x6001 || pid == 0x6015);     /* FT232R, FT231X: a DrawBridge, or another FTDI cable */
+    if (!db && (vid != 0x1209 || (pid != 0x4d69 && pid != 0x0001))) return 0;
     int ei_ = 0, eo_ = 0, mi = 64, mo = 64, ctl = 0, itf = 0;
     for (uint32_t o = 0; o + 2 <= total && c[o] >= 2; o += c[o]) {
         const uint8_t *x = c + o;
@@ -980,7 +998,7 @@ static int gwu_probe(struct dev *d, const uint8_t *c, uint32_t total, uint8_t cf
         }
     }
     if (!ei_ || !eo_ || mi < 8 || mi > 512) return 0;
-    LOG("[GW] Greaseweazle on slot %d: in %d (%d bytes), out %d (%d)\n", d->slot, ei_, mi, eo_, mo);
+    LOG("[GW] %s on slot %d: in %d (%d bytes), out %d (%d)\n", db ? "FTDI serial (DrawBridge?)" : "Greaseweazle", d->slot, ei_, mi, eo_, mo);
     if (gwu.on || bm_gw_state != GW_NONE) { LOG("[GW] a second one - only one at a time\n"); return 1; }
     if (!bm_real_bits || !(gwu.bits = bm_real_bits())) { LOG("[GW] not used: no real drive set in the menu\n"); return 1; }
     control(d, 0x00, 9, cfgval, 0, 0, 0);
@@ -1004,18 +1022,30 @@ static int gwu_probe(struct dev *d, const uint8_t *c, uint32_t total, uint8_t cf
     uint64_t ia = dma_addr(d->in);
     int r = command((uint32_t)ia, (uint32_t)(ia >> 32), 0, (TRB_CONFIG_EP << 10) | ((uint32_t)d->slot << 24), 0);
     if (r != 1) { LOG("[GW] Configure Endpoint failed (%d)\n", r); return 1; }
-    /* the port: DTR and RTS on; "10000 baud" makes the adapter forget what it was at, then 9600 */
-    control(d, 0x21, 0x22, 3, (uint16_t)ctl, 0, 0);
-    for (int i = 0; i < 2; i++) {
-        uint32_t baud = i ? 9600u : 10000u;
-        for (int k = 0; k < 4; k++) scratch[k] = (uint8_t)(baud >> 8 * k);
-        scratch[4] = 0; scratch[5] = 0; scratch[6] = 8;
-        control(d, 0x21, 0x20, 0, (uint16_t)ctl, 7, scratch);
+    if (db) {
+        /* FTDI: reset, 2 Mbaud (divisor code 1), 8N1, no flow control, answers after 1 ms
+           instead of 16, then DTR and RTS on - which starts the Arduino again */
+        control(d, 0x40, 0, 0, 0, 0, 0);
+        control(d, 0x40, 3, 1, 0, 0, 0);
+        control(d, 0x40, 4, 8, 0, 0, 0);
+        control(d, 0x40, 2, 0, 0, 0, 0);
+        control(d, 0x40, 9, 1, 0, 0, 0);
+        control(d, 0x40, 1, 0x0303, 0, 0, 0);
+    } else {
+        /* the port: DTR and RTS on; "10000 baud" makes the adapter forget what it was at, then 9600 */
+        control(d, 0x21, 0x22, 3, (uint16_t)ctl, 0, 0);
+        for (int i = 0; i < 2; i++) {
+            uint32_t baud = i ? 9600u : 10000u;
+            for (int k = 0; k < 4; k++) scratch[k] = (uint8_t)(baud >> 8 * k);
+            scratch[4] = 0; scratch[5] = 0; scratch[6] = 8;
+            control(d, 0x21, 0x20, 0, (uint16_t)ctl, 7, scratch);
+        }
     }
     gwu.d = *d; gwu.slot = d->slot; gwu.in_dci = din; gwu.out_dci = dout; gwu.mps = (uint32_t)mi;
     gwu.in_bad = gwu.out_bad = 0; gwu.oat = 0;
-    struct gw_io io = { 0, gwu_send, gwu_want, gwu_media, gwu_room, gwu_track, gwu_log };
-    gw_init(&gwu.gw, &io, gwu.bits);
+    gwu.db = db;
+    struct gw_io io = { 0, gwu_send, gwu_want, gwu_media, gwu_room, gwu_track, db ? dbu_log : gwu_log, db ? dbu_reset : 0 };
+    if (db) db_init(&gwu.dbs, &io, gwu.bits); else gw_init(&gwu.gw, &io, gwu.bits);
     gwu.on = 1; bm_gw_state = GW_STARTING;
     gwu_ask_all();
     return 1;

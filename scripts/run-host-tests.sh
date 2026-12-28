@@ -41,7 +41,7 @@ for src in tests/*.c; do
         test_pi4_r148_beam|test_pi4_r151a_core_state|test_pi4_r151d_roundtrip|\
         test_pi4_r152a_live_roundtrip|test_pi4_r152b_chip_guard) extra=$CORE ;;
         test_rc11_floppy_swap) extra=machine/core/src/disk.c ;;
-        test_gw) extra="-DFRF_VIRTUAL_AGA=1 machine/core/src/disk.c" ;;
+        test_gw|test_db) extra="-DFRF_VIRTUAL_AGA=1 machine/core/src/disk.c" ;;
         test_swap_memory)                                                       # with Emu68's real allocator
             sed '/^#include "support.h"/d; /^#include "spinlock.h"/d; s/asm volatile("wfe")/abort()/' machine/Emu68/src/tlsf.c > "$T/tlsf_host.c"
             sed -n '/^int aga_disk_insert_image/,/^}/p' machine/arm/aga_glue.c > "$T/insert_image.h"

@@ -404,6 +404,10 @@ then turns the motor for a moment every few seconds and looks for the index
 pulse, and a disk swapped in between by the AmigaDOS sectors under the head.
 Tested on a Pi 4 with an F1, firmware 1.6.
 
+A second adapter: the [DrawBridge](https://amiga.robsmithdev.co.uk) by Rob
+Smith, an Arduino Nano or Pro Mini with an FTDI USB chip and firmware 1.8 or
+newer. Not tested with real hardware yet.
+
 Setup, what the menu shows and what to test: [beta/README.md](beta/README.md).
 
 ## Status
