@@ -36,7 +36,7 @@ PACKAGES=(
     parted mtools dosfstools exfatprogs build-essential # image and host tests
     gcc-m68k-linux-gnu                                  # tools/bmhd
     qemu-system-arm                                     # pi500-qemu
-    7zip                                                # scripts/make-update.sh
+    zip                                                 # scripts/make-update.sh
 )
 
 setup() {
@@ -89,7 +89,7 @@ case "${1:-all}" in
         bash "$DST/scripts/make-update.sh" || echo "No update package (see above) - the image is ready."
         mkdir -p "$SRC/work/out"
         cp --sparse=always "$DST"/work/out/*.img "$SRC/work/out/"
-        cp "$DST"/work/out/*-update.7z "$SRC/work/out/" 2>/dev/null || true
+        cp "$DST"/work/out/*-update.zip "$SRC/work/out/" 2>/dev/null || true
         echo "In the Windows checkout: work/out/"
         ;;
     pi500)

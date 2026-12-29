@@ -96,7 +96,7 @@ single steps. Packages, for Ubuntu 24.04 or newer:
 sudo apt install git rsync make cmake python3 curl build-essential \
     gcc-13-aarch64-linux-gnu g++-13-aarch64-linux-gnu gcc-aarch64-linux-gnu \
     libc6-dev-arm64-cross device-tree-compiler \
-    parted mtools dosfstools exfatprogs gcc-m68k-linux-gnu qemu-system-arm 7zip
+    parted mtools dosfstools exfatprogs gcc-m68k-linux-gnu qemu-system-arm zip
 ```
 
 Then, in the source folder:
@@ -108,14 +108,26 @@ scripts/make-image.sh       # SD image into work/out/
 scripts/make-update.sh      # update package next to it (needs the image of the release before in work/out)
 ```
 
-The update package `Pi4000vX.XX-update.7z` brings a card of the release
-before to the new version: copied over the drive PI4000-BOOT, no flashing, the
-user's files and settings stay. It holds the kernels, the initramfs and the
-Pi 500's device tree, and every other boot file that differs from the release
-before (firmware, device trees, overlays) - not `config.txt`, `floppy.txt` or
-the first-start files. If `config.txt` or `floppy.txt` changed, the script
-makes no package: that release needs the full image (`UPDATE_ANYWAY=1` makes
-it anyway).
+The update package `Pi4000vX.XX-update.zip` brings a card to the new version
+without flashing; the user's files and settings stay. The menu loads it from the
+release (F11 > System > Pi4000 update, `machine/arm/bm_update.c`), or it is
+copied over the drives by hand. It holds the kernels, the initramfs and the
+device trees of Pi 500 and 5, and every other boot file that differs from the
+base version in `scripts/update-base` (firmware, device trees, overlays) - not
+`config.txt`, `floppy.txt` or the first-start files. If `config.txt` or
+`floppy.txt` differ from the base, the script makes no package: that release
+needs the full image, and the menu says so, because the release has none.
+Afterwards make that version the base: `scripts/make-update.sh --new-base`.
+
+**The release on GitHub:** attach the package under exactly the name the script
+gives it. The menu shows the points (`- ...`) below `## What's new` in the
+release's text, and the bold headings over them, and nothing else. A version
+that makes the settings useless is built with `SETTINGS_RESET=1` and has this
+line in its text (it is not visible on GitHub); the menu then warns in red:
+
+```
+<!-- pi4000-update: settings=reset -->
+```
 
 Nothing here needs root, except installing the packages.
 

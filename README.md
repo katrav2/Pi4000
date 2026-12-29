@@ -7,6 +7,16 @@
   <a href="https://pi4000.com/whats-new/">What's new</a>
 </p>
 
+> [!IMPORTANT]
+> **🧪 Raspberry Pi 5: BETA, not tested yet!** Since v1.92 Pi4000 should also start on a Raspberry Pi 5, but **nobody has
+> tried it on a real one so far**. It is only for the **newer board, "Rev 1.1"** (chip BCM2712 D0); the older "Rev 1.0" is not
+> supported.
+>
+> **Do you own a Pi 5? I would be very happy about your `log.txt`** – whether it works or not! Write the full image, make an
+> empty file `log.txt` in the folder `amiga/sys` on the drive PI4000, start again and send the file in an
+> [issue](https://github.com/simplemusic-repo/Pi4000/issues). No picture, or no such drive after the first start? Then a
+> photo of the screen, or how the green LED flashes, helps just as much. [More about the Pi 5](#raspberry-pi-5-beta)
+
 > **Thank you** to **hrwath** and **nobody**, both from the
 > [English Amiga Board](https://eab.abime.net/), for their patches: the Pi 500, the A4000 Kickstarts,
 > a much faster chipset core and sprites, and many fixes. Details [below](#origins-thanks-and-licences).
@@ -57,7 +67,9 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
   (F11 → System → Quick start)
 - Runs on **Raspberry Pi 3A+, 3B, 3B+, Zero 2 W, 4, 400 and 500** (the image picks
   the right kernel by itself; what works on the Pi 500:
-  [Raspberry Pi 500](#raspberry-pi-500)). The **Compute Module 4** has USB
+  [Raspberry Pi 500](#raspberry-pi-500)). The **Raspberry Pi 5** is
+  **beta, experimental and not tested yet** (v1.92), and only for the newer
+  board, "Rev 1.1": [Raspberry Pi 5](#raspberry-pi-5-beta). The **Compute Module 4** has USB
   since v1.64, not yet confirmed on real hardware
 - Settings in `amiga/config/A4000.uae` in WinUAE/Amiberry format
 - Kickstart from `amiga/rom` (`kick13.rom`, `kick20.rom`, `kick31.rom` …),
@@ -98,7 +110,7 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
   ([supported Pi 4/400 controllers](docs/SETUP.md#usb-controllers-on-pi-4-and-pi-400))
 - Pair Bluetooth controllers (F11 → Bluetooth), also those with Bluetooth LE
   such as the Xbox Series ones (new in v1.85); paired ones connect by
-  themselves on the next start
+  themselves on the next start (on the Pi 500 and Pi 5 one controller at a time)
 - **WLAN** (F11 → WLAN): pick a network from the list, enter the password
   (WPA2), done. Then files can be uploaded from a PC, Mac, tablet or phone in the
   browser to `amiga/rom`, `adf`, `hdf`, `hdd`, `iso`, `config` and `scr` (`http://pi4000.local`,
@@ -107,6 +119,9 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
   share `\\PI4000\amiga` (Mac: `smb://pi4000.local/amiga`), any user name,
   password `amiga`. The A4000's battery clock is set from the internet time.
   Works on the [Pi 500](#raspberry-pi-500) too
+- **Update from the menu** (v1.94; F11 → System → Pi4000 update, needs WLAN): looks for a newer
+  version on GitHub, shows what is new or fixed, and installs it when you say so. Your files and settings stay, and the version
+  before can be put back ([how it works](docs/SETUP.md#updating)). Nothing is looked for or sent on its own
 - **Network for the Amiga** (v1.43): a network card **`uaenet.device`** (SANA-II,
   same name as in WinUAE) that goes out through the Pi's WLAN – Pi4000 is the
   router (DHCP, Amiga 10.0.2.15, like WinUAE's slirp). Web, FTP, mail, IRC,
@@ -236,7 +251,7 @@ menu), **F11**/**F12** close at once. Held arrow keys repeat.
 | Area | Contents |
 |---|---|
 | System | Kickstart, CPU (always 68040 JIT), CPU speed (full or like a real 68000 to 68060; also from the Shell with `CPUSpeed`), Chip RAM speed (real 7 MHz like an A4000, or fast like Amiberry/WinUAE), Pi clock, measured clock and temperature, chipset AGA/ECS, video standard PAL/NTSC, Quick start, Amiga reset |
-| Memory | Chip RAM, Fast RAM (Zorro III card, 128 MB), Emu68 RAM (the Pi's RAM, about 880 MB) – each free / total |
+| Memory | Chip RAM, Fast RAM (Max, or 8 MB Zorro II for old programs with 24-bit addresses), Zorro III RAM (128 MB), Emu68 RAM (the Pi's RAM, about 880 MB) – each free / total |
 | Display | Scanlines, shape, CRT mask, look, size, scale, brightness, gamma, flicker fixer, softening (Soft H/V), HDMI output, Smooth scrolling (no picture shown twice; the Amiga follows the display, or HDMI lockstep), Monitor (the Pi's temperature and frames per second in the top right corner: green, yellow at the temperature limit, red while the Pi throttles or gets too little voltage) |
 | Drives | Number of floppy drives, floppy turbo, hard disks DH0–DH3, the CD drive CD0 (the disc changes at once), the USB stick (mount / eject, automatic), make a new hard disk (an .hdf or a folder) |
 | Controller | Amiga port, fire, fire 2, jump, autofire, setups under your own names, keyboard joystick, mouse speed |
@@ -279,7 +294,7 @@ these entries:
 | `ntsc` | `false` = PAL (50 Hz), `true` = NTSC (60 Hz) |
 | `chipmem_size` | `1` = 512 KB, `2` = 1 MB, `4` = 2 MB |
 | `bogomem_size` | Slow RAM is added to the Chip RAM |
-| `z3mem_size` | Zorro III Fast RAM in MB (0, 16, 32, 64, 128); `fastmem_size` is mapped onto it |
+| `z3mem_size`, `fastmem_size` | `128` and `0`: all the Fast RAM there is (default). `0` and `8`: only 8 MB of Zorro II Fast RAM |
 | `floppy0`, `floppy1` | Floppy inserted at the start |
 | `cdimage0` | The disc in the CD drive (a file in `amiga/iso`; WinUAE paths work: the name is looked up in `amiga/iso`) |
 | `bm_*` | Display settings (written when saving) |
@@ -322,7 +337,11 @@ default applies.
   includes the Microsoft Xbox 360 Wireless Gaming Receiver, wired Xbox 360
   input and standalone HID joysticks and gamepads with unnumbered reports.
 - **Raspberry Pi 500** – supported since v1.44, with a kernel of its own
-  (chosen automatically), with WLAN; Bluetooth is still missing; see below
+  (chosen automatically), with WLAN and Bluetooth, there for one
+  controller at a time; see below
+- **Raspberry Pi 5** – **beta (experimental)** since v1.92, **only the newer board
+  ("Rev 1.1", chip BCM2712 D0)**, not tested on a real one yet; see
+  [below](#raspberry-pi-5-beta)
 
 ### Raspberry Pi 500
 
@@ -344,14 +363,29 @@ The aim is to match the Pi 4 and 400. Details and technical notes:
 | HDMI output (720p, 1080p …) in the menu | No effect: the Pi 500's firmware chooses the resolution |
 | WLAN: file page and network share | Works on 2.4 and 5 GHz: 100 MB copies both ways at 2.6 to 3.4 MB/s, and 30 minutes without a break ([details](docs/PI500.md#stage-5-wlan)) |
 | The Amiga's own network over WLAN | Not tested yet |
-| Bluetooth, CRT effects | Not yet |
+| Bluetooth controllers | Work, **one at a time**: pairing, buttons, button mapping, coming back by itself and the F11 menu by controller, tried with one PS4-type controller for up to 65 minutes with WLAN on ([details](docs/PI500.md#stage-5-bluetooth)). A second one is refused while one is connected, so no two players over Bluetooth yet ([known limitations](KNOWN_ISSUES.md)); that is on the [roadmap](ROADMAP.md) |
+| CRT effects | Not yet |
 | Headphone jack | The Pi 500 has none: sound goes to HDMI |
 
 Tried so far: AROS, the A4000 Kickstarts 3.1, 3.2 and 3.2.2, Workbench 3.1, SysInfo, Pinball Dreams,
 Pinball Fantasies and State of the Art; two monitors ([test results](docs/PI500-ISSUE-TESTS.md)).
 What is still open:
-[docs/PI500.md](docs/PI500.md#what-is-still-open). Only the Pi 500 is meant: a Raspberry Pi 5
-does not start with this image.
+[docs/PI500.md](docs/PI500.md#what-is-still-open).
+
+### Raspberry Pi 5 (beta)
+
+> **Beta, experimental, and only for the newer Raspberry Pi 5.** Nobody has tried it on a real board yet.
+> It may not start at all. A `log.txt` from Pi 5 owners is very welcome.
+
+- **Only boards with the newer chip, BCM2712 stepping D0.** That is **"Raspberry Pi 5 Model B Rev 1.1"**. In
+  Raspberry Pi OS `cat /proc/device-tree/model` shows it. All boards with 1 or 16 GB have it, with 2, 4 and 8 GB it depends on
+  when they were made.
+- **The older boards ("Rev 1.0", chip C1) are not supported.** Pi4000 should say so on the screen there, and the green LED
+  flashes in groups of seven.
+- It runs the Pi 500's kernel, so what works and what is missing should be the same as in the table above: **one
+  Bluetooth controller at a time** (since v1.93, not tested on a Pi 5 either), **no USB controllers yet**, no CRT effects, no LEDs or joysticks on the GPIO pins.
+- A fan in the board's own socket is switched on at 60 °C and off again below 50 °C, always at full speed.
+- A Pi 5 needs the **full image** the first time, not an update.
 
 ## Real floppy drives (beta)
 
@@ -386,7 +420,7 @@ also on Windows (WSL): [docs/BUILDING.md](docs/BUILDING.md); setting up the card
 ```sh
 PI=3 scripts/build-kernel.sh                         # kernel for Pi 3 / Zero 2 W
 PI=4 scripts/build-kernel.sh                         # kernel for Pi 4 / 400
-PI=500 scripts/build-kernel.sh                       # kernel for Pi 500
+PI=500 scripts/build-kernel.sh                       # kernel for Pi 500 and Pi 5
 scripts/build-initramfs.sh work/amiga/rom/kick31.rom # built-in default ROM
 scripts/make-image.sh                                # SD image into work/out/
 ```

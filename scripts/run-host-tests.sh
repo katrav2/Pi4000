@@ -50,7 +50,11 @@ for src in tests/*.c; do
             sed 's/__asm__ volatile(/ASMSTUB(/g' machine/arm/bm_cfg.c > "$T/bm_cfg_host.c"
             extra="-DBM_CFG_HOST_TEST -DBM_FAT_HOST_TEST -DASMSTUB(...)=((void)0) -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections -DROOT=\"$PWD\"" ;;
         test_v181_copskip|test_v181_copblit|test_v182_blitbeam|test_v186_planes) extra="-DFRF_VIRTUAL_AGA=1 $CORE" ;;
-        test_v180_btpad|test_v183_btpair|test_v185_btle|test_bt_crc_wrap)                                                        # the real bm_bt.c, its radio and its clock made up
+        test_bt_pi500)                                                          # the same as the Pi 500 kernel has it, its UART a piece of memory
+            sed 's/__asm__ volatile(/ASMSTUB(/g' machine/arm/pi500_btuart.h > "$T/pi500_btuart.h"
+            sed 's/__asm__ volatile(/ASMSTUB(/g; s/^static uint64_t now_ms(void)$/static uint64_t now_ms_real(void)/; s/^static void spin_us(uint32_t us)$/static void spin_us_real(uint32_t us)/; s/^static int tx(const uint8_t \*b, int n)$/static int tx_real(const uint8_t *b, int n)/' machine/arm/bm_bt.c > "$T/bm_bt_host.c"
+            extra="-DAGA_PI5 -DASMSTUB(...)=((void)0) -DBM_FAT_HOST_TEST -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections machine/arm/bm_crypto.c" ;;
+        test_v180_btpad|test_v183_btpair|test_v185_btle|test_bt_*)                                                        # the real bm_bt.c, its radio and its clock made up
             sed 's/__asm__ volatile(/ASMSTUB(/g; s/^static uint64_t now_ms(void)$/static uint64_t now_ms_real(void)/; s/^static int tx(const uint8_t \*b, int n)$/static int tx_real(const uint8_t *b, int n)/' machine/arm/bm_bt.c > "$T/bm_bt_host.c"
             extra="-DASMSTUB(...)=((void)0) -DBM_FAT_HOST_TEST -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections machine/arm/bm_crypto.c" ;;
         test_v187_wlanhang)                                                     # the real bm_wlan.c, its bus and its clock made up
@@ -59,6 +63,9 @@ for src in tests/*.c; do
         test_v188_sd_again)                                                     # the real bm_sd.c (Pi 3), its controller, card and clock made up
             sed '/^#include <support.h>/d; s/\*(volatile uint32_t \*)(SDHOST + SDDATA) = v;/fake_out(v);/; s/return \*(volatile uint32_t \*)(SDHOST + SDDATA);/return fake_in();/; s/= \*(volatile uint32_t \*)(SDHOST + off);/= fake_rd(off);/; s/^    \*(volatile uint32_t \*)(SDHOST + off) = v;/    fake_wr(off, v);/; s/= \*(volatile uint32_t \*)(GPIO_BASE + off);/= 0;/; s/^    \*(volatile uint32_t \*)(GPIO_BASE + off) = v;/    (void)off;/; s/^    uint64_t c, f;$/    uint64_t c = fake_now(), f = 1000000;/; s/^    uint64_t t0;$/    uint64_t t0 = 0;/; s/^    uint64_t t1, fq;/    uint64_t t1 = 0, fq = 1;/; s/__asm__ volatile(/ASMSTUB(/g' machine/arm/bm_sd.c > "$T/bm_sd_host.c"
             extra="-DASMSTUB(...)=((void)0) -DAGA_PI3 -Imachine/arm -I$T" ;;
+        test_v191_z2ram)                                                        # the real cache.c of Emu68
+            sed '/^#include "/d' machine/Emu68/src/cache.c > "$T/cache_host.c"
+            extra="-DAGA_PISTORM -I$T" ;;
         test_v185_lecrypt) extra="-Imachine/arm machine/arm/bm_crypto.c" ;;
         test_p256sig) extra="-Imachine/arm machine/arm/bm_crypto.c" ;;
         test_v184_waitnet)                                                      # the real bm_anet.c
@@ -82,6 +89,7 @@ bash tools/tests/run_led_test.sh > "$T/out" 2>&1; result "led_test" $? "$T/out" 
 sh tools/tests/keeppage/run.sh > "$T/out" 2>&1; result "keeppage" $? "$T/out"   # v1.56: NTSC on 50 Hz HDMI (#27)
 sh tools/tests/usb/run.sh > "$T/out" 2>&1; result "usb" $? "$T/out"   # v1.57: USB sticks, USB0: (#34)
 sh tools/tests/xhci/run.sh > "$T/out" 2>&1; result "xhci pads" $? "$T/out"   # v1.72: the USB driver with made-up controllers
+EVERY=400 bash tools/tests/update/run.sh > "$T/out" 2>&1; result "update" $? "$T/out"   # v1.94: the update from the menu, with power cuts
 if python3 -c 'import bumble' 2> /dev/null; then      # v1.85: Bluetooth LE against Google's Bluetooth (pip install bumble), two minutes
     sh tools/tests/btle/run.sh > "$T/out" 2>&1; result "btle" $? "$T/out"
 fi

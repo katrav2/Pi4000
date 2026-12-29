@@ -20,6 +20,22 @@
   only files in `amiga/rom`, `adf`, `hdf`, `hdd` and `config` can be added,
   changed and deleted; a mounted HDF and an inserted floppy are locked. An
   interrupted upload leaves an incomplete file. Not much tested yet.
+- **Raspberry Pi 5 (since v1.92): beta, experimental**, and only the newer board
+  ("Rev 1.1", chip BCM2712 D0); the older one ("Rev 1.0") is not supported. Not
+  tested on a real board yet. As on the Pi 500 there is one
+  Bluetooth controller at a time (since v1.93), no support for USB controllers, no CRT effects and nothing on the GPIO pins. The
+  fan knows only on and off ([details](README.md#raspberry-pi-5-beta)).
+- **Bluetooth on the Raspberry Pi 500: one controller at a time, no second one.**
+  While one is connected, a second one is refused and the menu says "only one
+  controller", so two players over Bluetooth are not possible yet. Several can be
+  paired; to change over, switch the first one off (its place is free after half
+  a minute at the latest). The refusal has been tested on the PC only, not with
+  a real second controller. Two controllers for two players are on the
+  [roadmap](ROADMAP.md). Tried with one PS4-type controller; other makes and
+  controllers with Bluetooth LE have not been tried on a Pi 500. A paired LE
+  controller that is in reach but does not get connected can keep the one place
+  taken: switch it off
+  ([details](docs/PI500.md#stage-5-bluetooth)).
 - **WLAN on the Raspberry Pi 500:** in a poor network big copies broke off:
   check big files there after copying. In a good one 100 MB copies passed on
   2.4 and 5 GHz. The Amiga's own network works there too

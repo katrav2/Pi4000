@@ -132,6 +132,15 @@ static void dump_node(of_node_t *node)
 
     put_word(FDT_BEGIN_NODE);
     put_words((uint32_t *)node->on_name, (strlen(node->on_name) + 4) >> 2);
+#ifdef FRF_VIRTUAL_AGA
+    {   /* Pi4000: "Fast RAM: 8 MB" is the Zorro II card and nothing else. The
+           Amiga adds the Pi's memory from the node /memory of this copy: give
+           it another name, and there is none to add. */
+        extern uint32_t bm_boot_z2_mb;
+        if (bm_boot_z2_mb && !strncmp(node->on_name, "memory", 6) && (!node->on_name[6] || node->on_name[6] == '@'))
+            *(char *)&data[data_len - ((strlen(node->on_name) + 4) >> 2)] = 'M';
+    }
+#endif
 
     prop = node->on_properties;
     while(prop)

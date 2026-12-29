@@ -223,10 +223,15 @@ mcopy -i "$P1" "$KERNEL4" ::kernel-pi4.img
 # picture (docs/PI500.md).
 if [[ -f "$KERNEL500" && -f "$FW/bcm2712-rpi-500.dtb" ]]; then
     mcopy -i "$P1" "$KERNEL500" ::kernel-pi500.img
+    # v1.92: the Raspberry Pi 5 with the newer chip (D0) starts the same kernel
+    # with its own device tree ([board-type=0x17] in config.txt), experimental.
+    [[ -f "$FW/bcm2712d0-rpi-5-b.dtb" ]] || error "bcm2712d0-rpi-5-b.dtb missing (scripts/setup.sh)"
     DTB500=$(mktemp)
-    cp "$FW/bcm2712-rpi-500.dtb" "$DTB500"
-    fdtput -t s "$DTB500" "$(fdtget -t s "$DTB500" /__symbols__ fb)" status disabled
-    mcopy -i "$P1" "$DTB500" ::bcm2712-rpi-500.dtb
+    for t in bcm2712-rpi-500.dtb bcm2712d0-rpi-5-b.dtb; do
+        cp "$FW/$t" "$DTB500"
+        fdtput -t s "$DTB500" "$(fdtget -t s "$DTB500" /__symbols__ fb)" status disabled
+        mcopy -o -i "$P1" "$DTB500" "::$t"
+    done
     rm -f "$DTB500"
 else
     warn "Pi 500: $KERNEL500 or bcm2712-rpi-500.dtb missing - the image will not start on a Pi 500"

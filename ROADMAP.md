@@ -11,6 +11,10 @@ release notes and disappear from here.
 - **USB gamepads and USB sticks on the Raspberry Pi 4 / 400** – test more
   devices with the VL805 driver. See the [supported controller types](docs/SETUP.md#usb-controllers-on-pi-4-and-pi-400).
 
+- **Raspberry Pi 500: two Bluetooth controllers for two players** – Bluetooth
+  takes one controller at a time there. Planned: a second one, each with its
+  own Amiga joystick port.
+
 ## Later
 
 - **USB storage (SSD, stick) as a drive for the Amiga** – first as an extra

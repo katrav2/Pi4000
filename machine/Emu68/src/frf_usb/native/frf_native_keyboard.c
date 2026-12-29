@@ -93,6 +93,8 @@ int frf_native_keyboard_take_reboot(struct frf_native_keyboard *s)
 {
     if (!s || !s->host_reboot_pending) return 0;
     s->host_reboot_pending=0;
+    {   extern int bm_upd_busy(void) __attribute__((weak));   /* v1.94: not while an update runs */
+        if (bm_upd_busy && bm_upd_busy()) return 0; }
     return 1;
 }
 void frf_native_keyboard_report(struct frf_native_keyboard *s,

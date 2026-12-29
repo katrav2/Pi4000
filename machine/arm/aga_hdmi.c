@@ -1286,8 +1286,12 @@ void aga_hdmi_ahi_nibble(int d) { ahi_latch = (ahi_latch << 4) | ((uint32_t)d & 
 /* cijeli raspon [a, a + n) identity-mapped Pi memorije (68k fast RAM) */
 static int ahi_mapped(uint32_t a, uint32_t n)
 {
+    extern volatile uint32_t bm_z2ram_code;      /* v1.91: the Zorro II card has memory of its own; read by address, as here */
+    extern uintptr_t bm_z2ram_phys;
+    uint32_t z = bm_z2ram_code;
+    uintptr_t off = z && a >= z && (uint64_t)a + n <= (uint64_t)z + (8u << 20) ? bm_z2ram_phys - z : 0;
     for (uint32_t p = a & ~4095u; p < a + n; p += 4096)
-        if (mmu_virt2phys((uintptr_t)p) != (uintptr_t)p) return 0;
+        if (mmu_virt2phys((uintptr_t)p) != (uintptr_t)p + off) return 0;
     return 1;
 }
 

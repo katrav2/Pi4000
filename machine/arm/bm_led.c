@@ -128,7 +128,7 @@ void bm_led_service(void)
     static int said;
     if (!said && (bm_led_pin[0] >= 0 || bm_led_pin[1] >= 0 || bm_led_pin[2] >= 0)) {
         said = 1;
-        kprintf("[LED] the GPIO LEDs are not there on the Pi 500 yet\n");
+        kprintf("[LED] the GPIO LEDs are not there on the Pi 500 and Pi 5 yet\n");
     }
 #else
     static int ready, last[3] = { -1, -1, -1 };

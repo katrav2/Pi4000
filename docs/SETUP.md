@@ -17,7 +17,9 @@ project's releases page, or your own build ([BUILDING.md](BUILDING.md)).
 ## What you need
 
 - **A Raspberry Pi 3A+, 3B, 3B+, Zero 2 W, 4, 400 or 500.** The Pi 500 is
-  supported since v1.44: [what works](../README.md#raspberry-pi-500).
+  supported since v1.44: [what works](../README.md#raspberry-pi-500). The **Raspberry Pi 5** is
+  **beta, experimental and not tested yet** (v1.92), and only the newer board, "Rev 1.1", is supported:
+  [please read this first](../README.md#raspberry-pi-5-beta).
 - A microSD card. Everything on it will be erased. 8 GB or more is sensible.
 - An HDMI monitor or TV, a USB keyboard, a USB mouse.
 - For most Amiga software, **your own Kickstart ROM** and Workbench disks.
@@ -212,7 +214,8 @@ The ones most people need:
 - **PAL or NTSC:** F11 → System → Video standard.
 - **Sound:** F11 → Sound → Sound output: HDMI, headphone jack (Pi 3 only) or a
   USB sound card (Pi 4 and 400).
-- **Controllers:** F11 → Bluetooth → Search controllers. USB controllers work on
+- **Controllers:** F11 → Bluetooth → Search controllers. The Pi 500 and Pi 5
+  take [one at a time](../KNOWN_ISSUES.md). USB controllers work on
   the Pi 3 and [Pi 4 / Pi 400](#usb-controllers-on-pi-4-and-pi-400).
   To play with the keyboard, choose F11 → Controller → Keyboard joystick.
   **Arrows+Ctrl+Alt** also has button 2 (Alt), for games that jump with it.
@@ -222,12 +225,14 @@ The ones most people need:
   - in Windows Explorer at `\\PI4000\amiga`, any user name, password `amiga`
 - **Graphics card (RTG):** install Picasso96, choose the card **uaegfx**, then
   a `Pi4000:` mode in Prefs/ScreenMode. Needs a real Kickstart 3.x, not AROS.
-- **RAM:** Chip RAM is set in F11 → Memory. Fast RAM is always the maximum,
-  whatever the `.uae` file says.
+- **RAM:** F11 → Memory. Chip RAM up to 2 MB. **Fast RAM: Max** is everything there
+  is (Zorro III and the Pi's own memory) and right for nearly everything. **8 MB** is
+  a Zorro II card alone, for old programs that only know 24-bit addresses.
 
 ### Bluetooth controllers
 
-All models with Bluetooth except the Pi 500 (Pi 3, Zero 2 W, 4, 400):
+All models with Bluetooth (Pi 3, Zero 2 W, 4, 400, 500, 5). The Pi 500 and Pi 5 take one controller at a time; tried
+on a Pi 500 with a PlayStation 4 type controller, not with Bluetooth LE, and not on a Pi 5 yet:
 
 1. Put the controller into pairing mode. Xbox: hold the small button at the top
    until the Xbox button blinks fast. PlayStation 4: Share + PS. Switch Pro: the
@@ -272,7 +277,7 @@ way, so set them up in **F11 → CD32 pad**. A wireless receiver reserves one of
 the two USB controller places even when the controller is off. If a GPIO
 joystick is enabled on the same Amiga port, it takes priority. On a **Pi 3**
 simple HID controllers, Xbox 360 and Xbox One with a cable work; those Xbox
-controllers give only directions and fire there. The **Pi 500** has no support
+controllers give only directions and fire there. The **Pi 500** and **Pi 5** have no support
 for USB controllers yet.
 
 **CD32 pad** (v1.68, all models, USB and Bluetooth): only for a pad of the
@@ -320,15 +325,38 @@ On the PC, eject the card before you pull it out.
 
 ## Updating
 
-Writing a new image **erases the whole card**, your files included. To keep
-them, only replace the kernel:
+### From the menu (v1.94 and later)
 
-1. Switch off, put the card into the PC, open the drive **PI4000-BOOT**.
-2. Copy the new kernel over the old one: `kernel-pi4.img` for the Pi 4 and 400,
-   `kernel-pi3.img` for the others. From your own build:
-   [BUILDING.md](BUILDING.md#after-a-change).
+1. Connect the Pi to your [WLAN](#6-picture-sound-controllers-network).
+2. **F11 → System → Pi4000 update.** If there is a newer version, the window
+   shows what is new or fixed since yours (Up/Down scrolls). Red letters mean:
+   read this first – the settings have to be made again, or this version needs
+   the full image.
+3. Save your work on the Amiga, then choose **Install**. A bar shows the
+   download and the installation. **Do not switch off**; everything else is
+   locked until it is done.
+4. "Restart?" – **Yes**.
 
-If you do write a new image, save the folder `amiga` from the drive PI4000
+Your files, the settings and `config.txt` stay as they are. Should the power go
+away anyway: the Pi starts, and if the files were just changing places, that
+start finishes it.
+
+**Back to the version before:** F11 → System → Version before; it needs no
+WLAN. If a version does not start at all: card into the PC, open the drive
+**PI4000-BOOT**, copy everything from its folder `previous` (except `files.txt`)
+over the files next to it.
+
+### By hand
+
+Unpack `Pi4000vX.XX-update.zip` from the
+[release](https://github.com/simplemusic-repo/Pi4000/releases), switch the Pi off, put the card into the PC and copy what is in its
+folder `PI4000-BOOT` onto the drive of that name, and the folder `amiga` in
+`PI4000` onto the drive **PI4000**. Let it replace the files there. Your own
+build: [BUILDING.md](BUILDING.md#after-a-change).
+
+### A new image
+
+Writing a new image **erases the whole card**, your files included. Save the folder `amiga` from the drive PI4000
 first and copy your files back after the first start.
 
 ## If something does not work
@@ -341,9 +369,10 @@ first and copy your files back after the first start.
 | My hard disk does not start | It must be DH0 and saved. `.hdf` files go into `amiga/hdf`, folders into `amiga/hdd`. Try the matching Kickstart |
 | DH0 is shown but cannot be read | It is empty: format it, see [above](#install-workbench-31-on-an-empty-disk) |
 | Settings are gone after a restart | F11 → Save was missing |
-| The monitor stays black, or shows only the Pi's rainbow picture | Pi4000 uses only one of the two HDMI sockets (HDMI0) on a Pi 4, 400 or 500 – try the other socket first; it is easy to mix them up. Then put `pi4000_hdmi=auto` and `hdmi_group=0` into `config.txt` on PI4000-BOOT |
+| The monitor stays black, or shows only the Pi's rainbow picture | Pi4000 uses only one of the two HDMI sockets (HDMI0) on a Pi 4, 400, 500 or 5 – try the other socket first; it is easy to mix them up. Then put `pi4000_hdmi=auto` and `hdmi_group=0` into `config.txt` on PI4000-BOOT |
 | No drive PI4000 on the PC | It appears after the first start in the Pi. Windows may also need a drive letter: Disk Management |
 | A Pi 500 shows nothing | Use the HDMI socket next to the power socket. Images before v1.44 do not start on a Pi 500: [README](../README.md#raspberry-pi-500) |
+| A Pi 5 shows "does not run on this Raspberry Pi", or nothing | Only the newer Pi 5 ("Rev 1.1") is supported, and that is experimental. It needs the full image of v1.92 or later: [README](../README.md#raspberry-pi-5-beta) |
 | Scrolling stutters | HDMI output to `720p` or `1080p`, as above. Some monitors turn 50 Hz into 60 Hz themselves |
 
 **Make a log:** put an empty file `log.txt` into `amiga/sys` on the drive

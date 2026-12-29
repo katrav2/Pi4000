@@ -374,7 +374,7 @@ endif()
 # FRF standalone USB: TinyUSB/DWC2 is the distribution-supported host
 # (Pi3 CPU1). USPi is legacy only and must not be used for release builds.
 if(FRF_VIRTUAL_AGA)
-    target_sources(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/boards/frf_z3ram.c)
+    target_sources(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/boards/frf_z3ram.c ${CMAKE_SOURCE_DIR}/src/boards/frf_z2ram.c)
 endif()
 
 if(FRF_WIFI_GUEST_COMPAT)
@@ -657,6 +657,22 @@ if(AGA_PISTORM)
             ${AGA_PISTORM}/arm/bm_crypto.c
             ${AGA_PISTORM}/arm/bm_anet.c
             ${PI4000_LWIP_SRC})
+        # v1.94: the update from the menu: HTTPS (Mbed TLS), ZIP (miniz), the
+        # drive PI4000-BOOT (bm_fat.c once more)
+        set(PI4000_TLS ${AGA_PISTORM}/arm/ext/mbedtls)
+        file(GLOB PI4000_TLS_SRC ${PI4000_TLS}/library/*.c)
+        target_sources(Emu68.elf PRIVATE ${AGA_PISTORM}/arm/bm_update.c ${AGA_PISTORM}/arm/bm_https.c
+            ${AGA_PISTORM}/arm/bm_inflate.c ${AGA_PISTORM}/arm/bm_fat_boot.c ${PI4000_TLS_SRC})
+        set(PI4000_TLS_FLAGS "-I${PI4000_TLS} -I${PI4000_TLS}/include -DMBEDTLS_CONFIG_FILE='<pi4000_mbedtls_config.h>' -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
+        set_source_files_properties(${PI4000_TLS_SRC} PROPERTIES COMPILE_FLAGS "-Wno-error -w ${PI4000_TLS_FLAGS}")
+        set_source_files_properties(${AGA_PISTORM}/arm/bm_https.c PROPERTIES
+            COMPILE_FLAGS "-Wno-unused-parameter ${PI4000_TLS_FLAGS} "
+            COMPILE_DEFINITIONS "BM_ROOTS_FILE=\"${AGA_PISTORM}/arm/roots.bin\""
+            OBJECT_DEPENDS ${AGA_PISTORM}/arm/roots.bin)
+        set_source_files_properties(${AGA_PISTORM}/arm/bm_update.c ${AGA_PISTORM}/arm/bm_fat_boot.c
+            PROPERTIES COMPILE_FLAGS "-Wno-unused-parameter -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
+        set_source_files_properties(${AGA_PISTORM}/arm/bm_inflate.c
+            PROPERTIES COMPILE_FLAGS "-Wno-error -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
         target_include_directories(Emu68.elf PRIVATE ${PI4000_LWIP}/port ${PI4000_LWIP}/src/include)
         set_source_files_properties(${AGA_PISTORM}/arm/bm_wlan.c ${AGA_PISTORM}/arm/bm_net.c
             ${AGA_PISTORM}/arm/bm_netsvc.c ${AGA_PISTORM}/arm/bm_smb.c ${AGA_PISTORM}/arm/bm_crypto.c

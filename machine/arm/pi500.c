@@ -1,5 +1,6 @@
 /* pi500.c - Pi4000 on the Raspberry Pi 500: what the board needs and a Pi 4
- * does not (docs/PI500.md).
+ * does not (docs/PI500.md). The Raspberry Pi 5 with the newer chip, stepping
+ * D0, is the same board for this kernel (experimental, docs/PI500.md).
  *
  * The kernel keeps the Pi 4's virtual addresses. The devices the Pi 500 has
  * with the same registers are mapped there; everything else in that range is
@@ -23,11 +24,6 @@
 
 
 #define PHYS(x)     (0xffffff9000000000ul + (x))
-#ifdef PI500_QEMU
-#define BLOCKS      2                           /* of memory: 2 GB in all */
-#else
-#define BLOCKS      3
-#endif
 #define LOW_END     0x40000000ul
 
 #define PIN_LED     9                           /* lit when high */
@@ -36,6 +32,7 @@
 #define SD_CFG_CTRL 0xf2340400ul                /* the SD controller's settings, behind its registers */
 
 struct pi500_screen pi500_screen;
+int pi500_is_pi5;
 static struct pi500_screen found[4];
 static unsigned nfound;
 static volatile int phase;                      /* how far the start got: pi500_exception */
@@ -55,10 +52,10 @@ static void delay_ms(uint32_t ms)
 
 /* ---- messages on the screen ---------------------------------------------------- */
 
-#if PI500_BOOT_TEXT
 /* The firmware's picture through the map of all memory, so it works from the
    device tree on. It is cached there: what is drawn gets written out. */
 static volatile uint8_t *text;
+static const struct pi500_screen *tv = found;   /* the one written on */
 static uint32_t text_x, text_y, text_cols, text_rows, text_scale;
 
 static void glyph(uint32_t col, uint32_t row, char c)
@@ -66,9 +63,9 @@ static void glyph(uint32_t col, uint32_t row, char c)
     extern const uint8_t topaz8_chardata[];
     extern const uint32_t topaz8_charloc[];
     const uint8_t *g = &topaz8_chardata[(topaz8_charloc[c - 32] >> 16) >> 3];
-    const uint32_t s = text_scale, b = found[0].bytes;
+    const uint32_t s = text_scale, b = tv->bytes;
     for (uint32_t y = 0; y < 9 * s; y++) {
-        volatile uint8_t *to = text + (row * 9 * s + y) * found[0].pitch + col * 8 * s * b;
+        volatile uint8_t *to = text + (row * 9 * s + y) * tv->pitch + col * 8 * s * b;
         uint8_t bits = y < 8 * s ? g[y / s * 192] : 0;
         for (uint32_t x = 0; x < 8 * s; x++)
             for (uint32_t i = 0; i < b; i++) to[x * b + i] = bits & (0x80u >> x / s) ? 0xff : 0;
@@ -77,11 +74,11 @@ static void glyph(uint32_t col, uint32_t row, char c)
 }
 static void text_clear(void)
 {
-    for (uint32_t i = 0; i < found[0].pitch * found[0].h / 4; i++) ((volatile uint32_t *)text)[i] = 0;
-    arm_flush_cache((uintptr_t)text, found[0].pitch * found[0].h);
+    for (uint32_t i = 0; i < tv->pitch * tv->h / 4; i++) ((volatile uint32_t *)text)[i] = 0;
+    arm_flush_cache((uintptr_t)text, tv->pitch * tv->h);
     text_x = text_y = 0;
 }
-void pi500_putc(char c)
+static void text_put(char c)
 {
     if (!text) return;
     if (c == '\n' || text_x >= text_cols) { text_x = 0; text_y++; }
@@ -89,16 +86,43 @@ void pi500_putc(char c)
     if (text_y >= text_rows) text_clear();
     glyph(text_x++, text_y, c);
 }
+static void text_open(const struct pi500_screen *v)
+{
+    tv = v;
+    text_scale = v->w >= 1600 ? 2 : 1;
+    text_cols = v->w / (8 * text_scale);
+    text_rows = v->h / (9 * text_scale);
+    text = (volatile uint8_t *)PHYS(v->base);
+    text_clear();
+}
+
+/* The first Raspberry Pi 5 boards have an older chip (stepping C1). Its display
+   part and its pins are laid out differently, so there would be neither
+   picture nor WLAN. Say so on both sockets instead of staying black, and let
+   the LED flash in groups of seven. */
+static void too_old(uint32_t version)
+{
+    static const char msg[] =
+        "\n\n  Pi4000 does not run on this Raspberry Pi.\n\n"
+        "  It has the older chip (BCM2712 C1). Pi4000 supports the Raspberry Pi 5\n"
+        "  only with the newer chip (BCM2712 D0), and that is experimental.\n\n"
+        "  Please switch off.";
+    kprintf("[PI500] display chip version %02x: older chip, not supported\n", version);
+    for (unsigned i = 0; i < nfound; i++) {
+        text_open(&found[i]);
+        for (const char *p = msg; *p; p++) text_put(*p);
+    }
+    pi500_fail(7);
+}
+
+#if PI500_BOOT_TEXT
+void pi500_putc(char c) { text_put(c); }
 static void text_on(void)
 {
     extern char bm_klog_head[];
     extern volatile uint32_t bm_klog_head_n;
     if (!nfound) return;
-    text_scale = found[0].w >= 1600 ? 2 : 1;
-    text_cols = found[0].w / (8 * text_scale);
-    text_rows = found[0].h / (9 * text_scale);
-    text = (volatile uint8_t *)PHYS(found[0].base);
-    text_clear();
+    text_open(found);
     for (uint32_t i = 0; i < bm_klog_head_n; i++) pi500_putc(bm_klog_head[i]);  /* what came before */
     kprintf("[PI500] screen %dx%d at %p\n", found[0].w, found[0].h, found[0].base);
 }
@@ -162,6 +186,7 @@ static uint32_t num(of_node_t *n, const char *name)
 }
 
 #include "pi500_wlan.h"
+#include "pi500_bt.h"
 
 /* The firmware's picture: /chosen/framebuffer@..., 16 bit (config.txt); 32 bit
    is taken as well */
@@ -187,6 +212,8 @@ static void choose_screen(void)
 {
     const uintptr_t hvs = PI500_IO + 0x400000;
     if (!nfound) pi500_fail(2);
+    uint32_t version = rd(hvs) & 0xffu;                             /* 53: stepping C1, 54: D0 */
+    if (version == 0x53u) too_old(version);
     pi500_screen = found[0];
     for (int ch = 1; ch >= 0; ch--) {
         uint32_t ctrl = rd(hvs + 0x100 + ch * 0x40), d[8];
@@ -205,7 +232,8 @@ static void choose_screen(void)
 
 /* /memory in the blocks a Pi 4 has: below 1 GB (here it ends before the
    picture and whatever else the firmware keeps there), up to 0xfc000000, and
-   from 4 GB on. */
+   from 4 GB on. A Pi 500 has all three; a Pi 5 with 1 GB only the first, with
+   2 or 4 GB the first two. */
 static void sort_memory(int ac, int sc)
 {
     uint64_t low = 0, top = LOW_END;
@@ -238,16 +266,25 @@ static void sort_memory(int ac, int sc)
     dummy = low -= 0x200000;
     kprintf("[PI500] memory below 1 GB ends at %p, all of it at %p\n", low, top);
 #ifdef PI500_QEMU
-    top = 0x80000000ul;
-    const uint64_t v[2 * BLOCKS] = { 0, low, LOW_END, top - LOW_END };
-#else
-    if (low < LOW_END / 2 || top <= 1ul << 32 || top > 16ul << 30) pi500_fail(3);
-    const uint64_t v[2 * BLOCKS] = { 0, low, LOW_END, 0xfc000000ul - LOW_END, 1ul << 32, top - (1ul << 32) };
+    top = PI500_QEMU_TOP;
 #endif
+    if (low < LOW_END / 2 || top < LOW_END || top > 16ul << 30) pi500_fail(3);
+    uint64_t v[6] = { 0, low };
+    int blocks = 1;
+    if (top > LOW_END) {
+        v[2] = LOW_END;
+        v[3] = (top < 0xfc000000ul ? top : 0xfc000000ul) - LOW_END;
+        blocks = 2;
+    }
+    if (top > 1ul << 32) {
+        v[4] = 1ul << 32;
+        v[5] = top - (1ul << 32);
+        blocks = 3;
+    }
 
     of_property_t *reg = dt_find_property(dt_find_node("/memory"), "reg");
-    uint32_t words = BLOCKS * (ac + sc), *q = tlsf_malloc(tlsf, words * 4);
-    for (int k = 0, i = 0; k < 2 * BLOCKS; k++)
+    uint32_t words = blocks * (ac + sc), *q = tlsf_malloc(tlsf, words * 4);
+    for (int k = 0, i = 0; k < 2 * blocks; k++)
         for (int n = k & 1 ? sc : ac; n-- > 0; ) q[i++] = n > 1 ? 0 : BE32((uint32_t)(v[k] >> (32 * n)));
     reg->op_value = q;
     reg->op_length = words * 4;
@@ -294,11 +331,15 @@ void pi500_tree(void)
     int ac = dt_get_property_value_u32(root, "#address-cells", 2, FALSE);
     int sc = dt_get_property_value_u32(root, "#size-cells", 2, FALSE);
     if (!dt_find_node("/memory")) pi500_fail(3);
+    of_property_t *model = dt_find_property(root, "compatible");
+    pi500_is_pi5 = model && begins(model->op_value, "raspberrypi,5-model-b");
     find_screens();
     pi500_wlan_tree();
+    pi500_bt_tree();
     phase = 3;
     text_on();
     phase = 4;
+    kprintf("[PI500] board: Raspberry Pi %s\n", pi500_is_pi5 ? "5 (experimental)" : "500");
     kprintf("[PI500] device tree was at %p\n", LE64(*(uint64_t *)PHYS(PI500_TREE + 0x100000)));
     sort_memory(ac, sc);
     phase = 5;
@@ -318,6 +359,9 @@ void pi500_platform_init(void)
         { 0x0340000, 0x01000, PI500_P_SD },      /* SD card controller and its settings */
         { 0x0400000, 0x1a000, PI500_P_HVS },      /* HVS: the picture */
         { 0x17ff000, 0x01000, PI500_P_GPIO },      /* GPIO of the LED and the card's power */
+#ifndef PI500_QEMU
+        { 0x17fb000, 0x01000, PI500_P_AVS },       /* the chip's temperature, pi500_fan.h */
+#endif
     };
     /* first the memory that stands for everything missing, over all a Pi 4
        has there */
@@ -333,6 +377,7 @@ void pi500_platform_init(void)
 
 #ifdef PI500_QEMU                                   /* what the firmware leaves in the HVS */
     for (uint32_t a = 0; a < 0x1a000; a += 4) wr(PI500_IO + 0x400000 + a, 0);
+    wr(PI500_IO + 0x400000, PI500_QEMU_CHIP);
     wr(PI500_IO + 0x400140, 0x80000000u);
     wr(PI500_IO + 0x40015c, 8);
     wr(PI500_IO + 0x404020, 0x4900c004u);
@@ -343,6 +388,7 @@ void pi500_platform_init(void)
     pi500_usb_map();
     pi500_hdmi_map();
     pi500_wlan_map();
+    pi500_bt_map();
     phase = 7;
 }
 

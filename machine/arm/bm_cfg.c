@@ -45,6 +45,7 @@ extern void frf_boot_progress(unsigned pct);   /* splash progress bar */
 uint32_t    bm_boot_chip_bytes = 2u << 20;
 int         bm_boot_ntsc;
 int         bm_boot_ecs;
+uint32_t    bm_boot_z2_mb = 0;
 uint32_t    bm_boot_z3_mb = 128;
 const void *bm_boot_rom;
 uint32_t    bm_boot_rom_size;
@@ -68,7 +69,7 @@ typedef struct {
 /* system values as the menu edits them */
 typedef struct {
     int kick;             /* -1 auto, -2 AROS, -3 built-in, >= 0 rom index */
-    int ecs, ntsc, chip_kb, z3_mb;
+    int ecs, ntsc, chip_kb, z2_mb, z3_mb;
 } msys_t;
 
 static cfg_t  cfgs[CFG_MAX];
@@ -506,9 +507,12 @@ static void sys_from_text(msys_t *s, const char *t)
     int kb = chip * 512 + slow * 256;
     s->chip_kb = kb <= 512 ? 512 : kb <= 1024 ? 1024 : 2048;
     int z3 = kv_int(t, "z3mem_size", 0);
-    int fast = kv_int(t, "fastmem_size", 0) + kv_int(t, "a3000mem_size", 0) + kv_int(t, "mbresmem_size", 0);
-    if (!z3 && fast) z3 = fast;                      /* Z2/Mainboard RAM -> Z3 */
+    int fast = kv_int(t, "a3000mem_size", 0) + kv_int(t, "mbresmem_size", 0);
+    if (!z3 && fast) z3 = fast;                      /* mainboard RAM -> Z3 */
     s->z3_mb = z3 <= 0 ? 0 : z3 <= 16 ? 16 : z3 <= 32 ? 32 : z3 <= 64 ? 64 : z3 <= 128 ? 128 : z3 <= 256 ? 256 : 512;
+    /* v1.91: Fast RAM is the most there is, or 8 MB of Zorro II and nothing else */
+    s->z2_mb = !s->z3_mb && kv_int(t, "fastmem_size", 0) > 0 ? 8 : 0;
+    if (!s->z2_mb) s->z3_mb = 128;
 }
 
 static void sys_to_text(const msys_t *s, cfg_t *c)
@@ -529,7 +533,7 @@ static void sys_to_text(const msys_t *s, cfg_t *c)
     kv_set(c->text, &c->len, CFG_CAP, "bogomem_size", "0");
     itoa_s(b, s->z3_mb);
     kv_set(c->text, &c->len, CFG_CAP, "z3mem_size", b);
-    if (kv_int(c->text, "fastmem_size", 0)) kv_set(c->text, &c->len, CFG_CAP, "fastmem_size", "0");
+    if (kv_int(c->text, "fastmem_size", 0) != s->z2_mb) kv_set(c->text, &c->len, CFG_CAP, "fastmem_size", s->z2_mb ? "8" : "0");
     if (kv_int(c->text, "a3000mem_size", 0)) kv_set(c->text, &c->len, CFG_CAP, "a3000mem_size", "0");
 }
 
@@ -1077,9 +1081,11 @@ void bm_cfg_boot(void)
     bm_boot_ntsc = msys.ntsc;
     bm_boot_ecs = msys.ecs;
     /* Pi4000: the most there is, always - a 128 MB Zorro III board, and
-       Emu68 adds the Pi's spare memory on top. Not a menu setting. */
-    msys.z3_mb = msys_boot.z3_mb = 128;
-    bm_boot_z3_mb = 128;
+       Emu68 adds the Pi's spare memory on top. v1.91: or 8 MB of Zorro II
+       alone, for programs that only know 24-bit addresses. */
+    if (!msys.z2_mb) msys.z3_mb = msys_boot.z3_mb = 128;
+    bm_boot_z3_mb = (uint32_t)msys.z3_mb;             /* 0 with the Zorro II card */
+    bm_boot_z2_mb = (uint32_t)msys.z2_mb;
 
     frf_boot_progress(15);
     int eff = kick_effective(msys.kick, cfgs[cur_cfg].text);
@@ -1095,9 +1101,9 @@ void bm_cfg_boot(void)
     if (!bm_boot_rom) scopy(boot_rom_desc, "built-in", sizeof boot_rom_desc);
     frf_boot_progress(20);
 
-    kprintf("[BM-CFG] %s: Kickstart %s, %s, %s, chip %d KB, Z3 %d MB\n",
+    kprintf("[BM-CFG] %s: Kickstart %s, %s, %s, chip %d KB, Z2 %d MB, Z3 %d MB\n",
             cfgs[cur_cfg].file, boot_rom_desc, msys.ecs ? "ECS" : "AGA",
-            msys.ntsc ? "NTSC" : "PAL", msys.chip_kb, msys.z3_mb);
+            msys.ntsc ? "NTSC" : "PAL", msys.chip_kb, msys.z2_mb, msys.z3_mb);
 }
 
 /* ---- floppies --------------------------------------------------------- */
@@ -1884,7 +1890,7 @@ int  bm_osd_needs_restart(void)
 {
     return sel_cfg != cur_cfg || hd_changed || real_flp != real_flp_boot || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot ||
            msys.kick != msys_boot.kick || msys.ecs != msys_boot.ecs ||
-           msys.ntsc != msys_boot.ntsc || msys.chip_kb != msys_boot.chip_kb || msys.z3_mb != msys_boot.z3_mb;
+           msys.ntsc != msys_boot.ntsc || msys.chip_kb != msys_boot.chip_kb || msys.z2_mb != msys_boot.z2_mb || msys.z3_mb != msys_boot.z3_mb;
 }
 void bm_osd_model_set(int i)
 {
@@ -1956,6 +1962,8 @@ void bm_osd_chip_step(int dir)
     i += dir;
     msys.chip_kb = v[i < 0 ? 0 : i > 2 ? 2 : i];
 }
+int  bm_osd_z2_mb(void) { return msys.z2_mb; }
+void bm_osd_z2_step(int dir) { (void)dir; msys.z2_mb = msys.z2_mb ? 0 : 8; msys.z3_mb = msys.z2_mb ? 0 : 128; }
 int  bm_osd_z3_mb(void) { return msys.z3_mb; }
 void bm_osd_z3_step(int dir)
 {
@@ -2288,6 +2296,27 @@ void bm_osd_shutdown(void)
     kprintf("[BM-CFG] switching off: waiting for the drives\n");
 }
 int bm_osd_off_state(void) { return off_state; }
+/* v1.94: before an update (bm_update.c). first: the menu stays, the Amiga runs
+   on a moment and writes what it still has. Later: 1 once its drives were quiet
+   for 3 s (15 s at most); then it stands still until the restart. */
+int bm_upd_drives_quiet(int first)
+{
+    extern volatile uint64_t bm_hd_last_req;
+    extern void frf_osd_set_cpu_pause(int on);
+    extern int bm_rtc_save(void);
+    static uint64_t since;
+    uint64_t t, f;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    if (first) { since = t; frf_osd_set_cpu_pause(0); return 0; }
+    uint64_t last = bm_hd_last_req > since ? bm_hd_last_req : since;
+    if (t - last < 3 * f && t - since < 15 * f) return 0;
+    frf_osd_set_cpu_pause(1);
+    bm_adf_flush_all();
+    if (sd_ok) bm_rtc_save();
+    return 1;
+}
+void bm_upd_let_go(void) { extern void frf_osd_set_cpu_pause(int on); frf_osd_set_cpu_pause(1); }   /* as in the menu, which is still open */
 void bm_off_service(void)
 {
     extern volatile uint64_t bm_hd_last_req;

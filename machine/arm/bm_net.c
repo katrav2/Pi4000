@@ -22,6 +22,7 @@
 #include <tlsf.h>
 #include "bm_fat.h"
 #include "bm_wlan.h"
+#include "bm_update.h"
 
 #include "lwip/init.h"
 #include "lwip/netif.h"
@@ -275,6 +276,8 @@ struct netif *bm_net_nif(void)
     if (!nif_added || !link_is_up || ip4_addr_isany_val(*netif_ip4_addr(&nif))) return 0;
     return &nif;
 }
+
+int bm_upd_online(void) { return bm_net_nif() != 0; }       /* v1.94 (bm_update.c) */
 
 int bm_net_ip(char *out)
 {
@@ -895,6 +898,7 @@ static err_t hc_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     (void)arg;
     if (err != ERR_OK || !pcb) return ERR_VAL;
+    if (bm_upd_busy()) { tcp_abort(pcb); return ERR_ABRT; }   /* v1.94: nobody else writes to the card now */
     hc_t *c = tlsf_malloc(tlsf, sizeof *c);
     if (!c) { tcp_abort(pcb); return ERR_ABRT; }
     memset(c, 0, sizeof *c);

@@ -123,6 +123,7 @@ static int controller_up(uintptr_t b)
     return 0;
 }
 #endif
+#include "pi500_fan.h"
 
 #else /* second time: in place of bm_xhci_main() */
 
@@ -239,6 +240,7 @@ void bm_xhci_main(void)
             msc_service();                                           /* v1.57: the stick's sectors for core 2 */
             if (again) { scan_ports(); scan_hubs(); }                /* a device plugged in or out */
         }
+        fan_service();
         if (bm_xhci_take_reboot()) bm_pi_reboot();
         udelay(200);
     }

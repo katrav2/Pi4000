@@ -73,6 +73,7 @@ FW_FILES=(
     bcm2711-rpi-4-b.dtb
     bcm2711-rpi-400.dtb
     bcm2712-rpi-500.dtb          # scripts/build-pi500.sh
+    bcm2712d0-rpi-5-b.dtb        # Raspberry Pi 5, newer chip (experimental)
 )
 
 TOTAL=${#FW_FILES[@]}

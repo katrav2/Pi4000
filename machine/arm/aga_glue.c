@@ -251,8 +251,8 @@ void aga_virtual_cd32_cia(uint8_t pra, uint8_t ddra)
 static volatile uint8_t kbjoy_dirs, kbjoy_fire;
 void aga_virtual_kbjoy_set(unsigned dirs, unsigned fire)
 {
-    {   extern int bm_osd_off_state(void);
-        if (bm_osd_off_state()) { dirs = 0; fire = 0; }
+    {   extern int bm_osd_off_state(void); extern int bm_upd_busy(void) __attribute__((weak));   /* v1.94 */
+        if (bm_osd_off_state() || (bm_upd_busy && bm_upd_busy())) { dirs = 0; fire = 0; }
     }
     __atomic_store_n(&kbjoy_dirs, (uint8_t)(dirs & 15u), __ATOMIC_RELEASE);
     __atomic_store_n(&kbjoy_fire, (uint8_t)(fire & 3u), __ATOMIC_RELEASE);
@@ -318,8 +318,8 @@ uint8_t aga_virtual_ciaa_buttons(void)
 void aga_virtual_joy_set(int port, uint16_t joydat, int fire)
 {
     if ((unsigned)port > 1u) return;
-    {   extern int bm_osd_off_state(void);
-        if (bm_osd_off_state()) { joydat = 0; fire = 0; }   /* switching off: no more input */
+    {   extern int bm_osd_off_state(void); extern int bm_upd_busy(void) __attribute__((weak));   /* v1.94 */
+        if (bm_osd_off_state() || (bm_upd_busy && bm_upd_busy())) { joydat = 0; fire = 0; }   /* switching off: no more input */
     }
     if (port == 0 && port1_shared()) {                    /* v1.57: shared with the mouse */
         bm_p1_joystick(&port1, joydat, fire);
@@ -382,8 +382,8 @@ void aga_virtual_pad_buttons(int port,uint32_t buttons)
 }
 void aga_virtual_mouse_update(int dx, int dy, unsigned buttons)
 {
-    extern int bm_osd_off_state(void);
-    if (bm_osd_off_state()) { dx = 0; dy = 0; buttons = 0; }   /* switching off: no more input */
+    extern int bm_osd_off_state(void); extern int bm_upd_busy(void) __attribute__((weak));   /* v1.94 */
+    if (bm_osd_off_state() || (bm_upd_busy && bm_upd_busy())) { dx = 0; dy = 0; buttons = 0; }   /* switching off: no more input */
     if (dx || dy || buttons) cd32_port1 = 0;              /* v1.68: a mouse again */
     if (port1_shared()) {                                 /* v1.57: shared with stick 2 */
         extern volatile int bm_mouse_pct;

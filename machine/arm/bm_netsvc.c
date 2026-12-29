@@ -162,6 +162,7 @@ static err_t sc_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     (void)arg;
     if (err != ERR_OK || !pcb) return ERR_VAL;
+    { extern int bm_upd_busy(void); if (bm_upd_busy()) { tcp_abort(pcb); return ERR_ABRT; } }   /* v1.94 */
     int slot = -1;
     for (int i = 0; i < SMB_MAXCONN; i++) if (!sconn[i]) { slot = i; break; }
     sc_t *c = slot < 0 ? 0 : ALLOC(sizeof *c);

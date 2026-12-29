@@ -1053,6 +1053,16 @@ static int mark_deleted(const bm_file_t *f)
     chain_t ch;
     dir_chain_of(f, &ch);
     struct dpos p;
+    if (!f_exfat) {
+        /* v1.94: FAT32: the short entry first, it is the file. Its long name may
+           begin in the sector before: with that one written first and the power
+           gone, the file came back as "KERNEL~1.IMG" */
+        uint8_t *d = load(f->dirent_lba);
+        if (!d) return BM_FAT_E_IO;
+        d[f->dirent_off] = 0xe5;
+        sec_dirty = 1;
+        if (flush()) return BM_FAT_E_IO;
+    }
     if (dpos_seek(&p, &ch, f->slot_first)) return BM_FAT_E_IO;
     for (;;) {
         uint8_t *d = dpos_ent(&p);

@@ -86,3 +86,18 @@ enable_rp1_uart=1
 pciex4_reset=0
 
 [all]
+# Raspberry Pi 5 (v1.92, EXPERIMENTAL): only boards with the newer chip,
+# BCM2712 stepping D0. The Pi 500's kernel and settings. An older Pi 5 gets the
+# same, so that the kernel can say on the screen that it is not supported.
+[board-type=0x17]
+device_tree=bcm2712d0-rpi-5-b.dtb
+kernel=kernel-pi500.img
+initramfs initramfs followkernel
+os_check=0
+max_framebuffers=2
+framebuffer_depth=16
+enable_uart=1
+enable_rp1_uart=1
+pciex4_reset=0
+
+[all]

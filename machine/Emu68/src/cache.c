@@ -48,10 +48,16 @@ union CacheLine
    where it lives: always current, and no slower than a hit. */
 extern uint8_t * volatile aga_code_chip;
 extern volatile uint32_t aga_code_chip_size;
+/* the Zorro II card (frf_z2ram.c) is mapped too: the 68k's writes do not come
+   by here either */
+extern volatile uint32_t bm_z2ram_code;
 #define AGA_CODE_DIRECT(type, address) do { \
         uint8_t *cc_ = aga_code_chip; \
         if (cc_ && (address) + sizeof(type) <= aga_code_chip_size) \
             return *(type *)(cc_ + (address)); \
+        uint32_t z2_ = bm_z2ram_code; \
+        if (z2_ && (uint32_t)((address) - z2_) <= (8u << 20) - sizeof(type)) \
+            return *(type *)(uintptr_t)(address); \
     } while (0)
 #else
 #define AGA_CODE_DIRECT(type, address) do { } while (0)

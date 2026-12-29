@@ -2,6 +2,40 @@
 
 Newest version at the top. Each section can be copied as it is into the text of a release.
 
+## v1.94
+
+- **New: update from the menu** (F11 → System → Pi4000 update, all models, needs WLAN). It asks GitHub for a newer version, shows what is new or fixed in every version since this one, and installs it when you choose "Install". A bar shows how far it is; meanwhile everything else is locked. At the end it asks "Restart?" and the only answer is "Yes".
+- **The Pi stays able to start, whatever happens.** The package is checked against the SHA-256 that GitHub names, the new files are written next to the old ones and read back, and only then they change places, each with a single write to the card. If the power goes in the middle, the next start finishes the change. Tested on the PC with a power cut before every single write of the change.
+- **The version before can be put back**, with the row below (F11 → System → Version before), without WLAN too, or on a PC: its files are in the folder `previous` on the drive PI4000-BOOT.
+- **A warning in red** if a version makes the settings useless, or if it needs the full image.
+- Only GitHub is contacted, over an encrypted connection with checked certificates, and only when the window is opened. Nothing about the Pi or its user is sent.
+- **The update package is a ZIP now** instead of 7z (`Pi4000vX.XX-update.zip`): the same file for the menu and by hand, and every PC opens it without an extra program. It holds everything that changed since v1.93, so versions may be skipped.
+- FAT32 cards: a file deleted at the moment the power went could come back under its short name (`KERNEL~1.IMG`). The short entry goes first now.
+- New tests: `tools/tests/update` (the update with power cuts, the connection on the PC and in the kernel's big-endian, all of it in QEMU). **Not tested on a real Pi yet: the update over WLAN.**
+
+## v1.93
+
+- **Raspberry Pi 500: Bluetooth controllers** (F11 → Bluetooth), as on the other models, but **one at a time**: a second one is refused while one is connected, and the menu says "only one controller". Two for two players are on the [roadmap](../ROADMAP.md). It is on from the start, because `bluetooth=on` is what the settings file for all models says; `bluetooth=off` in `amiga/dat/bm-amiga.ini` switches it off. Tested on a Pi 500 with one PS4-type controller: pairing, buttons, coming back by itself, also after a restart and an Amiga reset, and sessions of 65, 44 and 27 minutes with WLAN on. New PC test `test_bt_pi500.c`. **Not tested: a real second controller, other makes, controllers with Bluetooth LE on a Pi 500.** Nothing changes for the other models. Details in [docs/PI500.md](PI500.md#stage-5-bluetooth). Contributed by **hrwath** (#64).
+- **Raspberry Pi 5 (beta): Bluetooth comes along**, as it runs the same kernel and its radio is connected the same way (device trees compared). **Not tested on a real Pi 5.**
+
+## v1.92
+
+- **New, BETA (experimental): Raspberry Pi 5, only the newer board** ("Rev 1.1", chip BCM2712 stepping D0). It starts the Pi 500's kernel with its own device tree. **Not tested on a real Pi 5 yet**, it may not start at all; reports are very welcome. The same things are missing as on the Pi 500: Bluetooth, USB controllers, CRT effects, the GPIO pins.
+- **The older Pi 5 ("Rev 1.0", chip C1) is not supported.** Pi4000 should say so on the screen there instead of staying black, and the LED flashes in groups of seven.
+- All memory sizes of the Pi 5 are taken, from 1 to 16 GB. The kernel asked for more than 4 GB before, as every Pi 500 has.
+- A fan in the Pi 5's own socket is switched on at 60 °C and off below 50 °C, at full speed. New PC test `test_v192_pi5_fan.c`.
+- A Pi 5 needs the full image once. For all other models the update package is enough: the new part of `config.txt` is for the Pi 5 only.
+- Checked in QEMU: the start with 1 GB and 2 GB of memory and the message for the older board. Nothing changes for the Pi 3, Zero 2 W, 4 and 400; on the Pi 500 only the reading of the chip version and the memory sizes at the start is new.
+
+## v1.91
+
+- **New: Fast RAM can be switched between Max and 8 MB** (F11 → Memory, all models; asked for by alynna in issue #63). **Max** is the default and what it always was: the Zorro III card and the Pi's own memory. **8 MB** is a Zorro II card below 16 MB and nothing else, as many a real A4000 had one, for old programs that only know 24-bit addresses. It needs a restart. In the `.uae` file it is `fastmem_size=8` with `z3mem_size=0`, as in WinUAE.
+- The menu row that showed the size of the Zorro III card is now called **Zorro III RAM**.
+- Checked in QEMU with AROS and with Kickstart 3.1 (40.68). New PC test `test_v191_z2ram.c`: changed code in the card is seen at once. **Not tested on a real Pi yet.**
+- **Bluetooth controllers: buttons no longer go dead in the middle of a game** (all models with Bluetooth): the radio may pass a controller's report on in several pieces, and can begin with that at any moment. Pi4000 read only the first piece and threw the report away as damaged. Now the pieces are put together. Seen on a Pi 500 with a Bluetooth test kernel and a PS4-type controller (`packets come in pieces (54 of 83 bytes)` in the log), and played there since, in sessions of 65, 44 and 27 minutes. New PC test `test_bt_pieces.c`; the driver of v1.90 fails it. **Not tested on a Pi 3, Zero 2 W, 4 or 400 yet.**
+- **Paired Bluetooth controllers that connect but then only blink** (all models with Bluetooth): some PS4-type controllers wait for the other side to open the channels when they come back. Pi4000 waited too, and nothing happened. Now it opens them after 0.7 seconds. One that has no channels and sends nothing after 10 seconds is hung up, so that the menu does not say "connected" for ever. Seen and tried on a Pi 500 with a Bluetooth test kernel (`opens no channels, so we do` in the log). Its behaviour with controllers that are slow, or open their channels themselves just then, was tried on the PC only. New PC test `test_bt_waits.c`; the driver of v1.90 fails it. **Not tested on a Pi 3, Zero 2 W, 4 or 400 yet.**
+- **A Bluetooth controller that calls and is gone at once no longer keeps its place** (all models with Bluetooth): until the next start, one of the four places was taken, and paired controllers with Bluetooth LE were no longer looked for, so they did not come back by themselves. Found while reading the code for the Pi 500 and shown on the PC (`test_bt_place.c`; the driver of v1.90 fails it), not seen on a real Pi. A connection from a controller that has no place (it called twice, and one call was refused) is ended, not left hanging. A Pi 500 test kernel with the first change ran without trouble, but the case itself did not come up. **Not tested on a Pi 3, Zero 2 W, 4 or 400 yet.**
+
 ## v1.90
 
 - **PS4 controllers over Bluetooth: a damaged report is dropped however long you play** (all models with Bluetooth). The count of good reports had 16 bits and was back at 0 after 65,536 of them, about every 17 minutes; a damaged report that came right after could press buttons nobody pressed. The count now has 32 bits. New PC test `test_bt_crc_wrap.c`; tested on a Pi 500 for 44 minutes. Not tested on a Pi 3, Zero 2 W, 4 or 400 yet.

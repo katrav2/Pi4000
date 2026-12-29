@@ -8,6 +8,8 @@
  *              via the firmware's GPIO expander (BT_ON = 128). At power-on it
  *              runs from ROM; the patch RAM (amiga/bt/<chip>.hcd) goes in
  *              with Broadcom's vendor commands, then it resets.
+ *              Pi 500: the same radio on another UART (pi500_btuart.h),
+ *              started another way (pi500_btstart.h).
  *   HCI        commands one at a time, events, ACL with the radio's credits.
  *   pairing    Secure Simple Pairing, "just works": the radio does the
  *              cryptography, we answer its questions and keep the link key
@@ -46,7 +48,11 @@ extern int bm_sys_dir(void), bm_dat_dir(void);
 #define FR_TXFF 0x20u
 
 #define BT_ON_GPIO 128u                     /* firmware expander line 0 */
+#ifdef AGA_PI5
+#define BAUD_FAST  1000000u                 /* 96 MHz / 16 / 6; 921600 would be 7 % off */
+#else
 #define BAUD_FAST  921600u
+#endif
 
 extern int aga_fw_gpio_set(uint32_t gpio, uint32_t state);
 extern uint32_t aga_fw_clock(uint32_t id);
@@ -68,10 +74,12 @@ static inline uint32_t sw32(uint32_t v)
 #endif
     return v;
 }
+#ifndef AGA_PI5                             /* the Pi 500 has its own: pi500_btuart.h */
 static inline uint32_t ur(uint32_t off) { return sw32(*(volatile uint32_t *)(UART0 + off)); }
 static inline void uw(uint32_t off, uint32_t v) { *(volatile uint32_t *)(UART0 + off) = sw32(v); __asm__ volatile("dsb sy" ::: "memory"); }
 static inline uint32_t gr(uint32_t off) { return sw32(*(volatile uint32_t *)(GPIO_BASE + off)); }
 static inline void gw(uint32_t off, uint32_t v) { *(volatile uint32_t *)(GPIO_BASE + off) = sw32(v); __asm__ volatile("dsb sy" ::: "memory"); }
+#endif
 
 static uint64_t now_ms(void)
 {
@@ -99,7 +107,9 @@ static int retries;
 static char fail_why[40];
 static uint8_t bdaddr[6];
 static char chip[16];
+#ifndef AGA_PI5
 static uint32_t uart_clk;
+#endif
 
 volatile int bm_bt_enable = 1;        /* bm-amiga.ini bluetooth= (bm_cfg.c) */
 
@@ -130,7 +140,13 @@ static lkey_t keys[MAXKEY];
 static int nkeys, keys_loaded, keys_dirty;
 
 #include "bm_btpad.h"
+/* The Pi 500 takes one controller at a time. Two of them, each with its own
+   Amiga port, are on the roadmap: docs/PI500.md, "Ideas for later". */
+#ifdef AGA_PI5
+#define MAXCONN 1
+#else
 #define MAXCONN 4
+#endif
 enum { PAD_UNKNOWN, PAD_DS4, PAD_SWITCH };
 typedef struct {
     int      used;
@@ -158,11 +174,15 @@ typedef struct {
     uint8_t  sdp_cfg, ask;            /* ask: 1 to be asked, 2 asked, 3 known, 4 it does not say */
     uint64_t ask_t;
     struct btpad bp;
+    uint64_t in_t;                    /* it came by itself, then; 0: we called it, or its channels are open */
+    uint64_t enc_t;                   /* encrypted since */
+    uint8_t  took;                    /* it opened no channels, so we do: 1 encryption asked for, 2 channels */
+    uint16_t l2_have, l2_need;        /* an L2CAP packet that comes in pieces */
+    uint8_t  l2[4 + 700];
 } conn_t;
 /* one is asked at a time; what was learned stays until the Pi is off */
 static struct btp_sdp sdp;
 static conn_t *sdp_who;
-static uint8_t sdp_pkt[700]; static int sdp_have, sdp_need;
 static struct { uint8_t addr[6]; struct btpad bp; } known[MAXCONN];
 static unsigned known_n;
 static conn_t conns[MAXCONN];
@@ -190,6 +210,9 @@ static uint16_t next_cid = 0x0040;
 static int use_flow = 0;              /* RTS/CTS: the Pi 3 B has no such wires; tried on the second attempt */
 static uint32_t rx_total, tx_fail, rx_resync;    /* for the log */
 
+#ifdef AGA_PI5
+#include "pi500_btuart.h"
+#else
 static void uart_baud(uint32_t baud)
 {
     uint32_t clk = uart_clk ? uart_clk : 48000000u;
@@ -232,6 +255,7 @@ static void pins_to_bt(void)
     gw(0xe8, p1); gw(0xec, p2);
 #endif
 }
+#endif  /* AGA_PI5 */
 
 static int tx(const uint8_t *b, int n)
 {
@@ -519,6 +543,17 @@ static conn_t *conn_new(const uint8_t *a)
     return NULL;
 }
 
+#ifdef AGA_PI5
+/* its one place is taken: the menu says so for 5 seconds */
+static uint64_t full_t;
+static int full(void) { return conns[0].used && conns[0].handle != 0xffff; }
+static void say_full(const char *who)
+{
+    kprintf("[BT] %s refused: only one controller at once\n", who);
+    full_t = now_ms() + 5000;
+}
+#endif
+
 static void acl_send(conn_t *c, uint16_t cid, const uint8_t *p, int n)
 {
     if (!c || c->handle == 0xffff || n + 4 > acl_mtu) return;
@@ -622,7 +657,7 @@ static void sdp_service(void)
     for (int i = 0; i < MAXCONN; i++) {
         conn_t *c = &conns[i];
         if (!c->used || c->ask != 1 || t - c->ask_t < 100) continue;
-        memset(&sdp, 0, sizeof sdp); sdp_need = 0;
+        memset(&sdp, 0, sizeof sdp);
         sdp_who = c; c->ask = 2; c->ask_t = t; c->sdp_cfg = 0; c->sdp_r = 0;
         l2_connect(c, 0x01);
         return;
@@ -1017,6 +1052,21 @@ static void on_hid(conn_t *c, const uint8_t *p, int n)
 static void next_name_request(void);
 #include "bm_btle.h"
 
+/* one whole L2CAP packet: length, channel, data */
+static void on_l2cap(conn_t *c, const uint8_t *q)
+{
+    int len = q[0] | q[1] << 8;
+    uint16_t cid = (uint16_t)(q[2] | q[3] << 8);
+    const uint8_t *p = q + 4;
+    if (cid && cid == c->sdp_l) sdp_data(c, p, len);
+    else if (cid == 0x0001) on_signal(c, p, len);
+    else if (cid == c->int_l) on_hid(c, p, len);
+    else if (cid == c->ctl_l) { /* control answers (DS4 feature report): nothing to do */ }
+}
+
+/* The radio may pass on an L2CAP packet in pieces, as they came over the air:
+   a first one, then continuations. Whether it does can change while a
+   controller is connected. */
 static void on_acl(const uint8_t *a, int n)
 {
     if (n < 4) return;
@@ -1024,26 +1074,23 @@ static void on_acl(const uint8_t *a, int n)
     int pb = (a[1] >> 4) & 3;
     conn_t *c = conn_by_handle(h);
     if (c && c->le) { le_acl(c, a, n); return; }
-    if (c && pb == 1 && c == sdp_who && sdp_need) {   /* v1.80: an SDP answer may come in several pieces */
-        int k = n - 4;
-        if (k > sdp_need - sdp_have) k = sdp_need - sdp_have;
-        memcpy(sdp_pkt + sdp_have, a + 4, (size_t)k); sdp_have += k;
-        if (sdp_have == sdp_need) { sdp_need = 0; sdp_data(c, sdp_pkt, sdp_have); }
-        return;
-    }
-    if (!c || pb == 1 || n < 8) return;           /* continuation fragments: not needed for pads */
-    int len = a[4] | a[5] << 8;
-    uint16_t cid = (uint16_t)(a[6] | a[7] << 8);
-    const uint8_t *p = a + 8;
-    if (cid && cid == c->sdp_l) {
-        if (len <= n - 8) sdp_data(c, p, len);
-        else if (len <= (int)sizeof sdp_pkt) { memcpy(sdp_pkt, p, (size_t)(n - 8)); sdp_have = n - 8; sdp_need = len; }
-        return;
-    }
-    if (len > n - 8) len = n - 8;
-    if (cid == 0x0001) on_signal(c, p, len);
-    else if (cid == c->int_l) on_hid(c, p, len);
-    else if (cid == c->ctl_l) { /* control answers (DS4 feature report): nothing to do */ }
+    if (!c) return;
+    const uint8_t *p = a + 4;
+    int len = n - 4;
+    if (pb != 1) {                                /* a new packet; an unfinished one is lost */
+        c->l2_have = c->l2_need = 0;
+        if (len < 4) return;
+        int need = 4 + (p[0] | p[1] << 8);
+        if (len >= need) { on_l2cap(c, p); return; }
+        if (need > (int)sizeof c->l2) return;
+        c->l2_need = (uint16_t)need;
+        static int said;
+        if (!said) { said = 1; kprintf("[BT] %s: packets come in pieces (%d of %d bytes)\n", c->name[0] ? c->name : "controller", len, need); }
+    } else if (!c->l2_need) return;               /* a piece without a beginning */
+    if (c->l2_have + len > c->l2_need) { c->l2_have = c->l2_need = 0; return; }
+    memcpy(c->l2 + c->l2_have, p, (size_t)len);
+    c->l2_have = (uint16_t)(c->l2_have + len);
+    if (c->l2_have == c->l2_need) { c->l2_have = c->l2_need = 0; on_l2cap(c, c->l2); }
 }
 
 /* ---- events ------------------------------------------------------------------ */
@@ -1187,6 +1234,10 @@ static void on_event(const uint8_t *e, int n)
             if (op == 0x0401 && p[0]) scanning = 0;
             if (op == 0x0419 && p[0]) name_done(name_addr, NULL);
             if (op == 0x200d && p[0]) { conn_t *c = le_pending(); if (c) { if (c->outgoing) say("Verbinden abgelehnt", "connect refused", p[0]); c->used = 0; } }
+            if (op == 0x0409 && p[0]) {           /* it called and was gone before we said yes: free its place */
+                conn_t *c = conn_by_addr(q[(qh + 23) % 24].p);        /* the command just sent */
+                if (c && !c->le && !c->outgoing && c->handle == 0xffff) c->used = 0;
+            }
             if (op == 0x0405 && p[0]) {
                 say("Verbinden abgelehnt", "connect refused", p[0]);
                 for (int i = 0; i < MAXCONN; i++) if (conns[i].used && !conns[i].le && conns[i].outgoing && conns[i].handle == 0xffff) conns[i].used = 0;
@@ -1250,18 +1301,27 @@ static void on_event(const uint8_t *e, int n)
             break;
         }
         if (p[9] == 0x01 && conn_new(a)) { cmd(0x0409, r, 7); kprintf("[BT] %s wants to connect\n", t); }
-        else { uint8_t rj[7]; memcpy(rj, a, 6); rj[6] = 0x0d; cmd(0x040a, rj, 7); }
+        else {
+            uint8_t rj[7]; memcpy(rj, a, 6); rj[6] = 0x0d; cmd(0x040a, rj, 7);
+#ifdef AGA_PI5
+            if (p[9] == 0x01) say_full(t);
+#endif
+        }
         break;
     }
     case 0x03: {                                  /* connection complete */
         conn_t *c = conn_by_addr(p + 3);
         char t[20]; addr_text(t, p + 3);
-        if (!c) break;
+        if (!c) {                                 /* nobody we know of (it called twice, and one call was refused): not left hanging */
+            if (!p[0]) { uint8_t d[3] = { p[1], (uint8_t)(p[2] & 0x0f), 0x13 }; cmd(0x0406, d, 3); }
+            break;
+        }
         if (p[0]) { kprintf("[BT] %s: connection failed (%02x)\n", t, p[0]); say("Verbindung fehlgeschlagen", "connection failed", p[0]); c->used = 0; break; }
         c->handle = (uint16_t)((p[1] | p[2] << 8) & 0x0fff);
         kprintf("[BT] %s connected\n", t);
         say(c->outgoing ? "verbunden, koppelt..." : "verbunden", c->outgoing ? "connected, pairing..." : "connected", -1);
         if (c->outgoing) auth_start(c);
+        else c->in_t = now_ms();
         c->name_ask = !c->outgoing || !name_ok(c->name);
         next_name_request();
         break;
@@ -1310,6 +1370,7 @@ static void on_event(const uint8_t *e, int n)
         k->type = p[22];
         conn_t *c = conn_by_addr(p);
         if (c && c->name[0]) memcpy(k->name, c->name, sizeof k->name);
+        if (c && c->in_t) c->in_t = now_ms();     /* just paired: its time to open the channels begins now */
         if (!k->name[0]) { k->name[0] = '?'; k->name[1] = 0; }
         if (c && !name_ok(k->name)) { c->name_ask = 1; next_name_request(); }
         keys_dirty = 1;
@@ -1338,6 +1399,7 @@ static void on_event(const uint8_t *e, int n)
                 break;
             }
             kprintf("[BT] pairing failed (%02x)\n", p[0]);
+            if (c->took && c->in_t && p[0] != 0x05 && p[0] != 0x06) break;   /* it came by itself and may be doing the same just now: back_watch goes on */
             say("Koppeln fehlgeschlagen", "pairing failed", p[0]);
             uint8_t d[3] = { (uint8_t)c->handle, (uint8_t)(c->handle >> 8), 0x13 };   /* remote user ended */
             cmd(0x0406, d, 3);
@@ -1352,6 +1414,7 @@ static void on_event(const uint8_t *e, int n)
         if (c && c->le) { le_encrypted(c, p[0], p[3]); break; }
         if (!c || p[0]) break;
         c->encrypted = p[3];
+        c->enc_t = now_ms();
         if (c->outgoing && c->encrypted && !c->ctl_l) l2_connect(c, 0x11);
         break;
     }
@@ -1389,6 +1452,36 @@ static void fail(const char *why)
 static void go(int s) { st = s; st_t = now_ms(); }
 static void bm_bt_menu_service(void);
 
+/* A paired controller that came back opens its two channels itself. Some
+   clones ask for our service list first (PSM 1), get none and then wait,
+   blinking: open the channels for them. When that does not help either, hang
+   up, so that the menu does not say "connected" for ever. */
+static void back_watch(uint64_t t)
+{
+    for (int i = 0; i < MAXCONN; i++) {
+        conn_t *c = &conns[i];
+        if (!c->used || !c->in_t || c->handle == 0xffff) continue;
+        if (c->hello || c->reports) { c->in_t = 0; continue; }
+        int waits = !c->ctl_l && t - c->in_t > 700 && key_find(c->addr);            /* no key yet: it is just pairing */
+        if (waits && c->encrypted && c->took < 2) {
+            if (t - c->enc_t < 300) continue;     /* only just encrypted: it may be about to open them itself */
+            c->took = 2;
+            c->outgoing = 1;
+            kprintf("[BT] %s: opens no channels, so we do (encrypted)\n", c->name[0] ? c->name : "controller");
+            l2_connect(c, 0x11);
+        } else if (waits && !c->encrypted && !c->took) {
+            c->took = 1;
+            kprintf("[BT] %s: opens no channels, so we do (not encrypted yet)\n", c->name[0] ? c->name : "controller");
+            auth_start(c);
+        } else if (t - c->in_t > 10000) {
+            uint8_t d[3] = { (uint8_t)c->handle, (uint8_t)(c->handle >> 8), 0x13 };
+            kprintf("[BT] %s: no channels after 10 s - hanging up\n", c->name[0] ? c->name : "controller");
+            c->in_t = 0;
+            cmd(0x0406, d, 3);
+        }
+    }
+}
+
 static void bt_step(void);
 /* core 2: one step, and a note in the log when one ever took long */
 void bm_bt_service(void)
@@ -1402,6 +1495,10 @@ void bm_bt_service(void)
     if (d > 50 && d > worst) { worst = d; kprintf("[BT] one step took %u ms (state %d)\n", (unsigned)d, st); }
 }
 
+#ifdef AGA_PI5
+#include "pi500_btstart.h"
+#endif
+
 static void bt_step(void)
 {
     if (!bm_bt_enable && st == ST_IDLE) return;
@@ -1410,6 +1507,9 @@ static void bt_step(void)
     uint64_t t = now_ms();
 
     switch (st) {
+#ifdef AGA_PI5
+    case ST_IDLE: case ST_PWR_OFF: case ST_PWR_ON: case ST_RESET: pi500_bt_start(t); break;
+#else
     case ST_IDLE: {
         /* a few seconds after boot: the rest of the start comes first */
         static uint64_t t0;
@@ -1460,11 +1560,16 @@ static void bt_step(void)
             else fail("no answer from the radio");
         }
         break;
+#endif
     case ST_VERSION:
         if (!cmd_done) {
             if (t - st_t > 1500) {
+#ifdef AGA_PI5
+                again("no version");
+#else
                 if (++retries < 4) { go(ST_PWR_ON);   /* v1.10: radio stays on - a power cut left it without a version */ kprintf("[BT] no version - again (%d)\n", retries); }
                 else fail("no version");
+#endif
             }
             return;
         }
@@ -1536,6 +1641,9 @@ static void bt_step(void)
         break;
     case ST_RESET2:
         if (!cmd_done) { if (t - st_t > 1500) fail("no answer after firmware"); return; }
+#ifdef AGA_PI5
+        if (!rested(t)) return;
+#endif
         cmd_done = 0;
         {
             uint8_t p[6] = { 0, 0, (uint8_t)BAUD_FAST, (uint8_t)(BAUD_FAST >> 8), (uint8_t)(BAUD_FAST >> 16), (uint8_t)(BAUD_FAST >> 24) };
@@ -1553,6 +1661,13 @@ static void bt_step(void)
         go(ST_CONFIG);
         break;
     case ST_CONFIG: {
+#ifdef AGA_PI5
+        {   /* the patch brings an address that every Pi 500 would share */
+            const uint8_t *own = pi500_bt_addr();
+            if (own) cmd(0xfc01, own, 6);
+            kprintf("[BT] Pi 500: own address %s\n", own ? "from the device tree" : "not in the device tree");
+        }
+#endif
         cmd0(0x1009);                              /* BD_ADDR */
         cmd0(0x1005);                              /* buffer sizes */
         uint8_t ev[8] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x3f };
@@ -1576,6 +1691,10 @@ static void bt_step(void)
             kprintf("[BT] ready: %s, address %s\n", chip, a);
         }
         le_service();
+        back_watch(t);
+#ifdef AGA_PI5
+        rx_watch(t);
+#endif
         if (scanning && t > scan_end + 2000) { le_search_end(); scanning = 0; }
         {   static uint32_t ov_said;
             if (rx_overrun != ov_said && t % 1000 < 20) { ov_said = rx_overrun; kprintf("[BT] receive overruns so far: %u, headers dropped %u\n", ov_said, rx_resync); } }
@@ -1622,13 +1741,16 @@ static void bm_bt_menu_service(void)
                 conn_t *o = NULL;
                 for (int k = 0; k < MAXCONN; k++) if (conns[k].used && conns[k].le && !memcmp(conns[k].addr, found[i].addr, 6)) o = &conns[k];
                 if (o && o->handle != 0xffff) say("schon verbunden", "already connected", -1);
+#ifdef AGA_PI5
+                else if (full()) say_full(found[i].name[0] ? found[i].name : "controller");
+#endif
                 else if (le_connect(found[i].addr, found[i].atype, found[i].name, 1)) say("verbindet...", "connecting...", -1);
                 else say("jetzt nicht: noch einmal", "not now: try again", -1);
                 return;
             }
             conn_t *c = conn_new(found[i].addr);
             if (c && c->handle != 0xffff) {            /* v1.12: still connected - just pair (was: 0405 status 0b) */
-                c->outgoing = 1; c->auth_retried = 0;
+                c->outgoing = 1; c->auth_retried = 0; c->in_t = 0;
                 auth_start(c);
                 kprintf("[BT] pairing with \"%s\" (already connected)\n", c->name);
                 say("verbindet...", "connecting...", -1);
@@ -1645,6 +1767,9 @@ static void bm_bt_menu_service(void)
                 kprintf("[BT] pairing with \"%s\"\n", c->name);
                 say("verbindet...", "connecting...", -1);
             }
+#ifdef AGA_PI5
+            else say_full(found[i].name[0] ? found[i].name : "controller");
+#endif
         }
     }
     if (req_forget) {
@@ -1672,6 +1797,9 @@ void bm_bt_status(char *o, int en)
     case ST_IDLE:  s = bm_bt_enable ? (en ? "starting" : "startet") : (en ? "off" : "aus"); break;
     case ST_FAIL:  s = fail_why; break;
     case ST_READY: {
+#ifdef AGA_PI5
+        if (full_t > now_ms()) { s = en ? "only one controller" : "nur ein Controller"; break; }
+#endif
         int nc = 0;
         for (int i = 0; i < MAXCONN; i++) if (conns[i].used && conns[i].handle != 0xffff && !(conns[i].le && les[i].g != G_RUN)) nc++;   /* v1.86: LE only when it is ready */
         if (nc) {

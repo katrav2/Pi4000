@@ -586,9 +586,8 @@ void secondary_boot(void)
             { extern void bm_log_service(void); bm_log_service(); }   /* amiga/log.txt */
             { extern void aga_osd_early_service(void); aga_osd_early_service(); }   /* the menu without Amiga pictures */
             { extern void bm_hd_stage_service(void); bm_hd_stage_service(); }       /* start stages -> log.txt */
-#ifndef AGA_PI5     /* Pi 500: not yet (docs/PI500.md, stage 5) */
             { extern void bm_bt_service(void); bm_bt_service(); }   /* Bluetooth controllers (bm_bt.c) */
-#endif
+            { extern void bm_upd_service(void); bm_upd_service(); }   /* v1.94: F11 > System > Pi4000 update (bm_update.c) */
             { extern void bm_net_service(void); bm_net_service(); }   /* v1.28: WLAN and the file page (bm_wlan.c, bm_net.c) */
 #ifdef BM_GPIO_JOY
             { extern void bm_gpio_joy_service(void); bm_gpio_joy_service(); }   /* v1.57: GPIO joysticks, before the LEDs (bm_gpio_joy.c) */
@@ -1666,6 +1665,15 @@ void boot(void *dtree)
         int block_count = p->op_length / block_size;
         int block_top = 0;
 
+#ifdef FRF_VIRTUAL_AGA
+        {   /* Pi4000: the Zorro II card's memory, if it is in (frf_z2ram.c) */
+            extern uint32_t bm_boot_z2_mb;
+            extern uintptr_t bm_z2ram_take(uintptr_t base, uintptr_t size);
+            if (bm_boot_z2_mb && block_count > 0)
+                sys_memory[0].mb_Size = bm_z2ram_take(sys_memory[0].mb_Base, sys_memory[0].mb_Size);
+        }
+#endif
+
         top_of_ram = 0;
 
         for (int block=0; block < block_count; block++)
@@ -2516,6 +2524,9 @@ void boot(void *dtree)
       __atomic_store_n(&bm_m68k_start_tick, t, __ATOMIC_RELEASE); }
 #endif
     { extern void bm_time(const char *); bm_time("Amiga: switched on"); }
+#ifdef FRF_VIRTUAL_AGA
+    { extern void bm_z2ram_alone(void); bm_z2ram_alone(); }
+#endif
     M68K_StartEmu(0, NULL);
 
     while(1) __asm__ volatile("wfe");

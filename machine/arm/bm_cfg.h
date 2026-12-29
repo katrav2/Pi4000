@@ -28,6 +28,7 @@ void bm_cfg_boot_late(void);
 extern uint32_t    bm_boot_chip_bytes;   /* 512K, 1M or 2M              */
 extern int         bm_boot_ntsc;
 extern int         bm_boot_ecs;
+extern uint32_t    bm_boot_z2_mb;        /* 8 = only the Zorro II card, 0 = the most there is */
 extern uint32_t    bm_boot_z3_mb;        /* 0 = no Z3 Fast RAM board    */
 extern const void *bm_boot_rom;          /* NULL = use the built-in ROM */
 extern uint32_t    bm_boot_rom_size;
@@ -53,6 +54,7 @@ void bm_osd_kick_step(int dir);
 int  bm_osd_ecs(void);       void bm_osd_ecs_set(int on);
 int  bm_osd_ntsc(void);      void bm_osd_ntsc_set(int on);
 int  bm_osd_chip_kb(void);   void bm_osd_chip_step(int dir);
+int  bm_osd_z2_mb(void);     void bm_osd_z2_step(int dir);
 int  bm_osd_z3_mb(void);     void bm_osd_z3_step(int dir);
 int  bm_osd_lang_en(void);   void bm_osd_lang_set(int en);
 int  bm_osd_sd_ok(void);                   /* settings can be saved        */
