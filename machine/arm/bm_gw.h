@@ -40,7 +40,8 @@ struct gw {
     /* the adapter and the drive */
     uint32_t hz; uint8_t major, minor, maxcmd;
     int unit, motor, cyl, track, tries, other;
-    int nopin, probe, present;               /* no pin 34 (Greaseweazle F1): a disk is found by its index pulses */
+    int nopin, probe, present, head;         /* no pin 34 (Greaseweazle F1): a disk is found by its index pulses */
+    int mark_track; unsigned mark; uint32_t marksum[11];     /* and a swap by the sectors of the last track read */
     /* a flux stream */
     int stream, over; uint8_t op[6]; unsigned nop;
     uint32_t since;                          /* ticks since the last pulse */

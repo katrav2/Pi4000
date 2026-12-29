@@ -123,6 +123,29 @@ int gw_sectors(const uint8_t *b, unsigned n, int track, int *seen)
     return c;
 }
 
+/* Without pin 34 a disk swapped between two looks is only seen by what is on
+   it: the data checksums its AmigaDOS headers give, sector by sector. */
+static unsigned marks(const uint8_t *b, unsigned n, int track, uint32_t *sum)
+{
+    unsigned have = 0; uint32_t v;
+    if (n < 9000) return 0;
+    v = w32(b, n, n - 32);
+    for (unsigned i = 0; i < n; i++) {
+        v = v << 1 | (uint32_t)at(b, i);
+        if (v != 0x44894489u) continue;
+        unsigned p = (i + 1) % n;
+#define L(k) w32(b, n, (p + (unsigned)(k) * 32u) % n)
+        uint32_t info = (L(0) & 0x55555555u) << 1 | (L(1) & 0x55555555u), hs = 0;
+        unsigned s = info >> 8 & 255;
+        if (info >> 24 != 255 || (int)(info >> 16 & 255) != track || s > 10) continue;
+        for (int k = 0; k < 10; k++) hs ^= L(k);
+        if ((hs & 0x55555555u) != ((L(10) & 0x55555555u) << 1 | (L(11) & 0x55555555u))) continue;
+        sum[s] = (L(12) & 0x55555555u) << 1 | (L(13) & 0x55555555u);
+        have |= 1u << s;
+#undef L
+    }
+    return have;
+}
 /* ---- commands ------------------------------------------------------------ */
 static void say(struct gw *g, const char *t, int a, int b, int d) { if (g->io.log) g->io.log(t, a, b, d); }
 static void command(struct gw *g, uint32_t ms, const uint8_t *p, unsigned n, unsigned extra)
@@ -161,14 +184,14 @@ void gw_rx(struct gw *g, const uint8_t *b, unsigned n, uint32_t ms)
 static void gone(struct gw *g)
 {
     if (g->state == GW_DISK) { g->io.media(g->io.c, 0); say(g, "disk out", 0, 0, 0); }
-    g->state = GW_NO_DISK;
+    g->state = GW_NO_DISK; g->mark = 0;
 }
 static void lost(struct gw *g) { if (g->had) { g->had = 0; g->io.media(g->io.c, 0); say(g, "disk out, or another one", 0, 0, 0); } }
 static void restart(struct gw *g)            /* the Amiga keeps its disk, and waits a moment longer */
 {
     if (g->state == GW_DISK) g->had = 1;
     g->state = GW_STARTING;
-    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0; g->probe = 0;
+    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0; g->probe = 0; g->mark = 0;
 }
 void gw_init(struct gw *g, const struct gw_io *io, uint8_t *bits)
 {
@@ -211,7 +234,7 @@ void gw_run(struct gw *g, uint32_t ms)
             if (g->ack != A_OK) continue;
             if (g->had) {                                     /* changed meanwhile? to be asked before a step clears it */
                 ASK(1, C_PIN, 34);
-                if (g->ack != A_BADPIN && (g->ack != A_OK || !g->got[2])) lost(g);
+                if (g->ack != A_OK || !g->got[2]) lost(g);       /* no pin 34 (F1): it cannot say, so it counts as changed */
             }
             ASK(0, C_SEEK, 0);
             if (g->ack == A_OK) break;
@@ -237,10 +260,15 @@ void gw_run(struct gw *g, uint32_t ms)
                 g->probe = g->motor ? 2 : 1;                  /* 2: it was running, and goes on */
                 if (!g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 1); g->motor = 1; }
                 g->nbits = g->nidx = g->end = 0; g->nop = 0; g->since = 0; g->phase = 0; g->clock = g->cell;
-                ASK(0, C_READ, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
+                ASK(0, C_READ, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0);    /* a turn: index to index */
                 if (g->ack == A_OK) WAIT(!g->stream);
                 ASK(0, C_STATUS);
                 g->present = g->ack == A_OK && g->nidx >= 1;
+                if (g->present && g->state == GW_DISK && g->mark_track == g->cyl * 2 + g->head && g->mark) {
+                    uint32_t sum[11]; unsigned both = marks(g->bits, g->nbits, g->mark_track, sum) & g->mark, same = 0, n = 0;
+                    for (unsigned k = 0; k < 11; k++) if (both >> k & 1) { n++; same += sum[k] == g->marksum[k]; }
+                    if (n >= 3 && same < n) { say(g, "another disk (track, sectors that differ)", g->mark_track, (int)(n - same), 0); g->present = 0; }
+                }
                 if (g->probe == 1) {
                     ASK(0, C_MOTOR, (uint8_t)g->unit, 0);
                     g->motor = 0;
@@ -319,6 +347,7 @@ void gw_run(struct gw *g, uint32_t ms)
                 g->cyl = g->track >> 1;
             }
             ASK(0, C_HEAD, (uint8_t)(g->track & 1));
+            g->head = g->track & 1;
             ASK(1, C_PIN, 34);                                /* changed since? then it is another disk's track */
             g->seen = ms;
             if (g->ack == A_OK && !g->got[2]) { gone(g); SLEEP(700); continue; }
@@ -357,6 +386,8 @@ void gw_run(struct gw *g, uint32_t ms)
                     else memcpy(r, g->bits + GW_RAW, (g->best_bits + 7u) / 8u);
                     g->io.track(g->io.c, g->track, g->best_bits, g->best >= 11);
                 }
+                g->mark_track = g->track;                     /* what the next look compares with */
+                g->mark = g->best >= 0 ? marks(g->bits + GW_RAW, g->best_bits, g->track, g->marksum) : 0;
                 g->other = g->other < 0 ? g->track ^ 1 : -1;
             }
             g->idle = ms;

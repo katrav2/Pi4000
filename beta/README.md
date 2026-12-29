@@ -45,8 +45,11 @@ The plain F1 (not the F1 Plus) cannot read pin 34 ("disk change") of the
 drive. Pi4000 notices that by itself (`log.txt`: "no disk change line") and
 then finds a disk by its index pulse: the motor turns for a moment every 2
 seconds while the drive is empty, and every 3 seconds while a disk is in and
-the Amiga reads nothing. A disk swapped faster than that is not noticed: leave
-the drive empty for a few seconds between two disks.
+the Amiga reads nothing. Each of these looks reads a whole turn of the track
+under the head and compares its AmigaDOS sectors with the ones read last: a
+disk swapped faster than that is noticed too (`log.txt`: "another disk"), as
+long as that track is an AmigaDOS one. With other tracks, leave the drive empty
+for a few seconds between two disks.
 
 ## What to test
 

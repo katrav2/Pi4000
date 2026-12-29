@@ -364,8 +364,8 @@ no HD disks. F11 → Drives → **Real floppy**.
 
 The plain Greaseweazle F1 cannot read pin 34 (disk change) of the drive: Pi4000
 then turns the motor for a moment every few seconds and looks for the index
-pulse; a disk swapped within 3 seconds is not noticed. Tested on a Pi 4 with an
-F1, firmware 1.6.
+pulse, and a disk swapped in between by the AmigaDOS sectors under the head.
+Tested on a Pi 4 with an F1, firmware 1.6.
 
 Setup, what the menu shows and what to test: [beta/README.md](beta/README.md).
 
