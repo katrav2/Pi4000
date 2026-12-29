@@ -165,6 +165,16 @@ int main(void)
     disk_in = 0; run(6000); CHECK(G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));
     disk_in = adfB; run(5000); seek(21); CHECK(G.state == GW_DISK && dma(12800, 1, 0x10000, 6000) && good_sectors(adfB, 21, 0x10000, 12800) == 11);
     disk_in = 0; seek(90); dma(12800, 1, 0x10000, 1500); run(6000); CHECK(G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));     /* pulled out while reading */
+    /* swapped while the Amiga reads nothing, with no empty drive in between: the sectors under the head say so */
+    disk_in = adfA; run(4000); CHECK(G.state == GW_DISK); seek(21); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, 21, 0x10000, 12800) == 11);
+    prbw(0xff); prbw(0xf7); prbw(0xff); media_n = 0;
+    disk_in = adfB; run(9000); CHECK(media_n == 2 && G.state == GW_DISK && aga_disk_inserted(&A, 0));
+    prbw(0x77); seek(21); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfB, 21, 0x10000, 12800) == 11);
+    run(9000); CHECK(media_n == 2);                           /* the same disk stays the same */
+    /* it stops answering, a disk is swapped meanwhile: without pin 34 that counts as a change */
+    media_n = 0; silent = 1; qp = qn; run(9000); disk_in = adfA; silent = 0; run(9000);
+    CHECK(media_n >= 2 && G.state == GW_DISK);
+    seek(33); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, 33, 0x10000, 12800) == 11);
     nopin34 = 0;
     puts("real floppy drive: ok");
     return 0;
