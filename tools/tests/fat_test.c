@@ -128,6 +128,23 @@ int main(int argc, char **argv)
         }
         puts("positions OK");
     }
+    {   /* v1.98: a folder with only the Mac's own files left in it can be deleted; with anything else it stays whole */
+        bm_file_t h; char nm[96]; uint64_t t, f0, f1; static uint8_t b[40000];
+        CHECK(bm_fat_space(&t, &f0));
+        CHECK(bm_fat_create("amiga/hdd/Other", "Mac", 1, &h));
+        for (int i = 0; i < 300; i++) { snprintf(nm, sizeof nm, "._A longer name of a file %d.data", i); CHECK(bm_fat_create("amiga/hdd/Other/Mac", nm, 0, &h)); CHECK(bm_fat_write_at(&h, 0, b, 4096)); }
+        CHECK(bm_fat_create("amiga/hdd/Other/Mac", ".DS_Store", 0, &h)); CHECK(bm_fat_write_at(&h, 0, b, sizeof b));
+        CHECK(bm_fat_create("amiga/hdd/Other/Mac", ".backdrop", 0, &h)); CHECK(bm_fat_write_at(&h, 0, b, 10));
+        if (bm_fat_delete("amiga/hdd/Other/Mac") != BM_FAT_E_NOTEMPTY || bm_fat_find("amiga/hdd/Other/Mac/.DS_Store", &h) || bm_fat_find("amiga/hdd/Other/Mac/._A longer name of a file 299.data", &h)) { puts("FAIL mac: another file"); return 1; }
+        CHECK(bm_fat_delete("amiga/hdd/Other/Mac/.backdrop"));
+        CHECK(bm_fat_create("amiga/hdd/Other/Mac", "._Folder", 1, &h));
+        if (bm_fat_delete("amiga/hdd/Other/Mac") != BM_FAT_E_NOTEMPTY || bm_fat_find("amiga/hdd/Other/Mac/.DS_Store", &h)) { puts("FAIL mac: a folder"); return 1; }
+        CHECK(bm_fat_delete("amiga/hdd/Other/Mac/._Folder"));
+        CHECK(bm_fat_delete("amiga/hdd/Other/Mac"));
+        CHECK(bm_fat_space(&t, &f1));
+        if (!bm_fat_find("amiga/hdd/Other/Mac", &h) || f0 != f1) { printf("FAIL mac: %llu bytes lost\n", (unsigned long long)(f0 - f1)); return 1; }
+        puts("mac files OK");
+    }
     fclose(sd_img);
     puts("OK");
     return 0;

@@ -111,7 +111,8 @@ static char chip[16];
 static uint32_t uart_clk;
 #endif
 
-volatile int bm_bt_enable = 1;        /* bm-amiga.ini bluetooth= (bm_cfg.c) */
+volatile int bm_bt_enable = 1;        /* bm-amiga.ini bluetooth= (bm_cfg.c); v1.98: F11 > Bluetooth too, at once */
+static uint64_t boot_t;               /* the first round */
 
 #define MAXDEV 6
 typedef struct {
@@ -1451,6 +1452,7 @@ static void fail(const char *why)
 
 static void go(int s) { st = s; st_t = now_ms(); }
 static void bm_bt_menu_service(void);
+static int bt_quiet(uint64_t t);
 
 /* A paired controller that came back opens its two channels itself. Some
    clones ask for our service list first (PSM 1), get none and then wait,
@@ -1501,6 +1503,7 @@ void bm_bt_service(void)
 
 static void bt_step(void)
 {
+    if (!boot_t) boot_t = now_ms();
     if (!bm_bt_enable && st == ST_IDLE) return;
     if (st == ST_FAIL) return;
     if (st >= ST_RESET) { rx_poll(); cmd_pump(); }
@@ -1512,11 +1515,9 @@ static void bt_step(void)
 #else
     case ST_IDLE: {
         /* a few seconds after boot: the rest of the start comes first */
-        static uint64_t t0;
-        if (!t0) t0 = t;
         /* well after the start: the Amiga runs, USB and the boot code are
            done with the mailbox */
-        if (t - t0 < 12000) return;
+        if (t - boot_t < 12000) return;
         keys_load();
         uart_clk = 48000000u;                      /* the firmware's UART clock on Pi 3 and Pi 4 */
         kprintf("[BT] starting: UART clock %u Hz, messages leave the serial port\n", uart_clk);
@@ -1690,6 +1691,7 @@ static void bt_step(void)
             char a[20]; addr_text(a, bdaddr);
             kprintf("[BT] ready: %s, address %s\n", chip, a);
         }
+        if (bt_quiet(t)) break;
         le_service();
         back_watch(t);
 #ifdef AGA_PI5
@@ -1711,6 +1713,48 @@ static void bt_step(void)
 /* ---- the menu (core 3 reads, core 2 acts on flags) ------------------------------ */
 
 static volatile int req_scan, req_pair = -1, req_forget;
+
+/* v1.98: Bluetooth switched off in the menu while the radio runs: the search
+   stops, everyone is hung up, and it listens for nobody. The radio itself keeps
+   its power - after a cut it did not always come back (v1.10), and WLAN is in
+   the same chip. Switched on again it listens as before. 1: off, nothing else to do */
+static int bt_quiet(uint64_t t)
+{
+    static int quiet;
+    static uint64_t last;
+    if (bm_bt_enable) {
+        if (!quiet) return 0;
+        quiet = 0;
+        uint8_t se = 0x02; cmd(0x0c1a, &se, 1);          /* paired pads may come back; LE: le_service */
+        kprintf("[BT] switched on\n");
+        say("bereit", "ready", -1);
+        return 0;
+    }
+    if (!quiet) {
+        quiet = 1; last = 0;
+        req_scan = 0; req_pair = -1; nfound = 0; pick_t = 0;
+        if (scanning && !le_phase) cmd0(0x0402);         /* inquiry cancel */
+        le_search_end(); scanning = 0;
+        le_scan_set(0);
+        uint8_t se = 0x00; cmd(0x0c1a, &se, 1);
+        kprintf("[BT] switched off\n");
+    }
+    if (last && t - last < 1000) return 1;               /* again: one may have been just connecting */
+    last = t;
+    for (int i = 0; i < MAXCONN; i++) {
+        conn_t *c = &conns[i];
+        if (!c->used) continue;
+        if (c->handle == 0xffff) {
+            if (c->le) cmd0(0x200e);
+            else if (c->outgoing) cmd(0x0408, c->addr, 6);
+        } else if (c->le) le_hangup(c, 0x13);
+        else {
+            uint8_t d[3] = { (uint8_t)c->handle, (uint8_t)(c->handle >> 8), 0x13 };
+            cmd(0x0406, d, 3);
+        }
+    }
+    return 1;
+}
 
 static void bm_bt_menu_service(void)
 {
@@ -1793,8 +1837,8 @@ static void bm_bt_menu_service(void)
 void bm_bt_status(char *o, int en)
 {
     const char *s;
-    switch (st) {
-    case ST_IDLE:  s = bm_bt_enable ? (en ? "starting" : "startet") : (en ? "off" : "aus"); break;
+    switch (bm_bt_enable ? st : -1) {
+    case -1:       s = en ? "off" : "aus"; break;
     case ST_FAIL:  s = fail_why; break;
     case ST_READY: {
 #ifdef AGA_PI5
@@ -1822,7 +1866,7 @@ void bm_bt_status(char *o, int en)
 }
 /* v1.72: how many controllers are connected, for F11 -> Controller */
 int  bm_bt_pads(void) { int n = 0; for (int i = 0; st == ST_READY && i < MAXCONN; i++) n += conns[i].used && conns[i].handle != 0xffff && !(conns[i].le && les[i].g != G_RUN); return n; }
-int  bm_bt_ready(void) { return st == ST_READY; }
+int  bm_bt_ready(void) { return st == ST_READY && bm_bt_enable; }
 int  bm_bt_scanning(void) { return scanning; }
 int  bm_bt_scan_left(void) { uint64_t t = now_ms(); return scanning && scan_end > t ? (int)((scan_end - t + 999) / 1000) : 0; }
 int  bm_bt_found(void) { return nfound; }
@@ -1836,6 +1880,6 @@ const char *bm_bt_found_name(int i)
     return "?";
 }
 int  bm_bt_paired(void) { return nkeys; }
-void bm_bt_scan(void) { if (st != ST_READY) return; req_scan = 1; scanning = 1; scan_end = now_ms() + 10240; }
+void bm_bt_scan(void) { if (!bm_bt_ready()) return; req_scan = 1; scanning = 1; scan_end = now_ms() + 10240; }
 void bm_bt_pair(int i) { req_pair = i; }
 void bm_bt_forget(void) { req_forget = 1; }

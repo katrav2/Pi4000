@@ -31,7 +31,7 @@ static void dump(const char *fn, int sx, int sy){
   fclose(f);}
 void bm_padset_get(uint8_t *m){ static const uint8_t x[17]={1,2,3,4,5,6,12,13,7,8,9,10,11,29,30,31,32}; memcpy(m,x,17); } int bm_padset_has(void){return 1;} int bm_padset_named(void){return 1;} volatile int bm_pad_own; void bm_padset_put(uint32_t k,const uint8_t*m){(void)k;(void)m;}
 int bm_pp_count(void){return 2;} int bm_pp_current(void){return getenv("OSD_PP")?0:-1;} int bm_pp_changed(void){return 0;} int bm_pp_find(const char*n){return strcmp(n,"Shooter")?-1:0;} int bm_pp_save(const char*n){(void)n;return 0;} int bm_pp_delete(void){return 0;} const char*bm_pp_name(int i){return i<0?"":"Shooter";}
-/* v1.94: the update window (level 15): UPD_STATE, UPD_PC, UPD_RED, UPD_SURE */
+/* v1.94: the update window (level 15): UPD_STATE, UPD_PC, UPD_RED */
 static int ev(const char*n,int d){ return getenv(n)?atoi(getenv(n)):d; }
 int bm_upd_state(void){ return ev("UPD_STATE",0); } int bm_upd_busy(void){ return bm_upd_state()>=BM_UPD_QUIET; } int bm_upd_percent(void){ return ev("UPD_PC",0); } int bm_upd_error(void){ return ev("UPD_ERR",0); }
 int bm_upd_going_back(void){return 0;} int bm_upd_settings_lost(void){ return ev("UPD_RED",0); } const char *bm_upd_version(void){return "1.95";} const char *bm_upd_previous(void){return "1.93";}
@@ -43,7 +43,7 @@ int main(int argc,char**argv){
   for(int i=0;i<800*286;i++) img[i]=0xFF606060;
   struct osd_fb f={0}; f.d=img; f.pitch=800; f.sx=1; f.sy=1; f.bw=800; f.bh=286; f.x0=80; f.y0=15; f.w=640; f.h=256;
   if(getenv("OSD_VH")) f.h=atoi(getenv("OSD_VH"));      /* a lower picture (NTSC, small screens) */
-  osd_open=1; if(lvl==7){ osd_direct=4; welcome_mb=30419; help_page=cat; } else if(lvl==8){ osd_direct=3; welcome_mb=30419; } else if(lvl==10){ osd_direct=5; } else if(lvl==11){ osd_direct=6; wl_row=row; } else if(lvl==13){ osd_show(1, OI_CAT_DRIVES, 1); osd_pick=1; osd_pick_row=row; } else if(lvl==12){ osd_direct=7; strcpy(wl_ssid,"FRITZ!Box 7590 XY"); strcpy(wl_pw,"geheim#123"); wl_pwlen=10; } else if(lvl==14){ osd_show(1, OI_CAT_PAD, 2); osd_direct=8; strcpy(pn_name,"Shooter"); pn_len=7; } else if(lvl==15){ osd_direct=9; upd_sel=ev("UPD_SEL",0); upd_sure=ev("UPD_SURE",0); upd_top=row; } else if(lvl==9){ osd_direct=1; flp_drive=cat; flp_row=row; } else { osd_show(lvl, lvl? OI_CAT_SYSTEM+cat : 0, row); if(!lvl) osd_row=cat; }
+  osd_open=1; if(lvl==7){ osd_direct=4; welcome_mb=30419; help_page=cat; } else if(lvl==8){ osd_direct=3; welcome_mb=30419; } else if(lvl==10){ osd_direct=5; } else if(lvl==11){ osd_direct=6; wl_row=row; } else if(lvl==13){ osd_show(1, OI_CAT_DRIVES, 1); osd_pick=1; osd_pick_row=row; } else if(lvl==12){ osd_direct=7; strcpy(wl_ssid,"FRITZ!Box 7590 XY"); strcpy(wl_pw,"geheim#123"); wl_pwlen=10; } else if(lvl==14){ osd_show(1, OI_CAT_PAD, 2); osd_direct=8; strcpy(pn_name,"Shooter"); pn_len=7; } else if(lvl==15){ osd_direct=9; upd_sel=ev("UPD_SEL",0); upd_top=row; } else if(lvl==9){ osd_direct=1; flp_drive=cat; flp_row=row; } else { osd_show(lvl, lvl? OI_CAT_SYSTEM+cat : 0, row); if(!lvl) osd_row=cat; }
   /* v1.70: the controller setup is area 10 */
   if(getenv("OSD_PAD")){ if(getenv("OSD_CD32")) bm_pad_cd32=1;  bm_ps_key=0x045e028e; bm_ps_kind=1; }
   if(getenv("OSD_ALL")){ ps_begin(OI_PS_UP,1); ps_dev=bm_ps_key; for(int i=0;i<10;i++){ ps_src[ps_index(osd_learn)]=i<4?31-i%2:i-3; ps_next(); } osd_row=3+osd_learn-OI_PS_UP; }

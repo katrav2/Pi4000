@@ -11,12 +11,27 @@
 #include "bm_https.h"
 #include "bm_update.h"
 #include "bm_fat.h"
+extern int bm_upd_percent(void), bm_upd_state(void);
+/* the longest time the bar stands while installing, in thousandths of a second: a
+   command 1 ms (a write 3), a sector 1/40 ms - about a slow card in a Pi */
+static double still, still_max; static int still_at = -1, still_where;
+static void bar_time(double t)
+{
+    int p = bm_upd_state() * 1000 + bm_upd_percent();
+    static double all; static int ten = -1;
+    all += t;
+    if (getenv("BAR") && p / 10 != ten) { ten = p / 10; printf("%d: %d %% at %.1f s\n", p / 1000, p % 1000, all / 1000); }
+    if (p != still_at) { still_at = p; still = 0; }
+    still += t;
+    if (bm_upd_state() == BM_UPD_INSTALL && still > still_max) { still_max = still; still_where = p % 1000; }
+}
 static int loud; static long writes, limit = -1; static FILE *img; int torn;
 static long sw_a = -1, sw_b;                            /* writes before the first and after the last swap */
 void kprintf(const char *f, ...) { if (!strcmp(f, "[UPDATE] %s\n")) { if (sw_a < 0) sw_a = writes - 8; sw_b = writes + 40; } if (!loud) return; va_list v; va_start(v, f); vprintf(f, v); va_end(v); }
-int bm_sd_read(uint32_t l, uint32_t n, void *b) { fseeko(img, (off_t)l * 512, SEEK_SET); return fread(b, 512, n, img) == n ? 0 : -1; }
+int bm_sd_read(uint32_t l, uint32_t n, void *b) { bar_time(1 + n / 40.0); fseeko(img, (off_t)l * 512, SEEK_SET); return fread(b, 512, n, img) == n ? 0 : -1; }
 int bm_sd_write(uint32_t l, uint32_t n, const void *b)
 {
+    bar_time(3 + n / 40.0);
     for (uint32_t i = 0; i < n; i++) {                    /* a long write may stop anywhere between its sectors */
         if (limit >= 0 && (n < 8 || (i & 63) == 0) && writes++ >= limit) { fflush(img); exit(99); }
         else if (limit < 0 && (n < 8 || (i & 63) == 0)) writes++;
@@ -81,5 +96,6 @@ int main(int c, char **v)
     }
     fflush(img);
     printf("state %d error %d version %s previous %s writes %ld settings %d swap %ld %ld\n", bm_upd_state(), bm_upd_error(), bm_upd_version(), bm_upd_previous(), writes, bm_upd_settings_lost(), sw_a, sw_b);
+    printf("bar stood %.0f ms at %d %%\n", still_max, still_where);
     return bm_upd_state() == BM_UPD_DONE ? 0 : 1;
 }

@@ -79,6 +79,8 @@ int main(void)
     uart[N_LSR / 4] = 0x60;                                /* nothing to read, all sent */
     /* bluetooth=off: the radio is not touched */
     bm_bt_enable = 0; run(30000); assert(!offs && !ons && !pins && !sn); status("off"); bm_bt_enable = 1;
+    /* v1.98: switched on in the menu long after power-on: at once */
+    run(1500); assert(offs == 1 && ons == 1); run(5000); assert(st == ST_READY); again_from_start(); boot_t = 0;
 
     /* the start: off and on, RTS off meanwhile, and the waits */
     run(11000); assert(!offs); run(4000); assert(offs == 1 && ons == 1 && on_t - off_t_ >= 500 && !(mcr_on & 2));
@@ -103,6 +105,17 @@ int main(void)
     conns[0].used = 0; conn_new(A); pick(B, 0); status("only one controller"); run(5000);
     /* the place is free again */
     conns[0].used = 0; sn = 0; pick(B, 0); assert(count(0x0405) == 1); conns[0].used = 0;
+
+    /* v1.98: off in the menu: hung up, the page scan off, one that was just connecting too; on: the page scan is back */
+    sn = 0; calls(A); complete(A, 11); conns[0].hello = 1; sn = 0; bm_bt_enable = 0; run(500);
+    assert(count(0x0406) == 1 && said_[nth(0x0406, 0)].p[0] == 11 && said_[nth(0x0c1a, 0)].p[0] == 0); status("off");
+    { uint8_t d[4] = { 0, 11, 0, 0x16 }; ev(5, d, 4); } assert(!conns[0].used);
+    sn = 0; bm_bt_scan(); run(3000); assert(!sn && !scanning && !bm_bt_ready());
+    conn_new(A); complete(A, 12); run(1100); assert(count(0x0406) >= 1 && said_[nth(0x0406, 0)].p[0] == 12); conns[0].used = 0;
+    conn_new(B); conns[0].outgoing = 1; sn = 0; run(1100); assert(count(0x0408) >= 1 && !memcmp(said_[nth(0x0408, 0)].p, B, 6)); conns[0].used = 0;
+    run(1500); sn = 0; bm_bt_enable = 1; run(100); assert(count(0x0c1a) == 1 && said_[nth(0x0c1a, 0)].p[0] == 2); status("ready");
+    bm_bt_scan(); run(100); assert(scanning && count(0x0401) == 1); sn = 0; bm_bt_enable = 0; run(100); assert(!scanning && count(0x0402) == 1);
+    bm_bt_enable = 1; run(100);
 
     /* a controller that was sending stops: ask the radio, then clear the UART */
     conn_new(A); conns[0].handle = 11; conns[0].hello = 1; conns[0].reports = 1; run(20); sn = 0; uart[N_FCR / 4] = 0;

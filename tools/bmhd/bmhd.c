@@ -427,7 +427,7 @@ _Static_assert(__builtin_offsetof(struct DosListV, dol_DiskType) == 32, "dol");
 #define ERR_UNKNOWN 209
 #define ERR_NOMEM 103
 
-struct FH { ULONG key, pos, size; };
+struct FH { ULONG key, pos, size; struct FH *next; };       /* next: v1.98, every open file of the drive */
 #define LVO_Open          (-30)
 #define LVO_Close         (-36)
 #define LVO_Read          (-42)
@@ -453,6 +453,7 @@ struct FS {
     APTR port; struct Library *dos;
     struct DosListV *vol, *newvol; ULONG rootkey, rootdays, rootmins, ntrace;
     struct FileLock *locks;          /* every lock we gave out (chained by fl_Link) */
+    struct FH *files;                /* v1.98: and every open file */
     struct bmhd_fsinfo fi;
     /* v1.57, USB0: a medium that comes and goes */
     int usb, have, announced, tried;
@@ -472,7 +473,7 @@ static volatile struct bmhd_unit *fs_ui(struct FS *fs)
 
 /* one request on the page with the fsinfo / data coming back;
    in: inlen bytes to put on the page first (writes, two names) */
-static LONG fs_call_in(struct FS *fs, ULONG cmd, ULONG lba, ULONG count, ULONG arg,
+static LONG fs_call_once(struct FS *fs, ULONG cmd, ULONG lba, ULONG count, ULONG arg,
                        const char *name, const void *in, ULONG inlen, void *out, ULONG outmax)
 {
     struct BMHDDev *d = fs->d;
@@ -506,6 +507,30 @@ static LONG fs_call_in(struct FS *fs, ULONG cmd, ULONG lba, ULONG count, ULONG a
     page_unlock(d, sem);
     if (tr) { dbg("[BMHD] Ordner Antwort "); dbg_hex((ULONG)res); dbg("\n"); }
     return res;
+}
+/* v1.98 (issue #65): the kernel has no key left. It hears which ones we still
+   hold - every lock and open file of ours - and takes the others back. */
+static LONG fs_keep(struct FS *fs)
+{
+    ULONG k[64], n = 0, first = 1;
+    struct FileLock *l = fs->locks;
+    struct FH *h = fs->files;
+    k[n++] = fs->rootkey;
+    for (;;) {
+        while (n < 64 && l) { k[n++] = (ULONG)l->fl_Key; l = BADDR(l->fl_Link); }
+        while (n < 64 && h) { k[n++] = h->key; h = h->next; }
+        ULONG last = !l && !h;
+        LONG r = fs_call_once(fs, BMHD_FS_KEEP, first, n, last, 0, k, n * 4, 0, 0);
+        if (last || r < 0) return r;
+        first = 0; n = 0;
+    }
+}
+static LONG fs_call_in(struct FS *fs, ULONG cmd, ULONG lba, ULONG count, ULONG arg,
+                       const char *name, const void *in, ULONG inlen, void *out, ULONG outmax)
+{
+    LONG r = fs_call_once(fs, cmd, lba, count, arg, name, in, inlen, out, outmax);
+    if (r == -ERR_NOMEM && fs_keep(fs) >= 0) r = fs_call_once(fs, cmd, lba, count, arg, name, in, inlen, out, outmax);
+    return r;
 }
 static LONG fs_call(struct FS *fs, ULONG cmd, ULONG lba, ULONG count, ULONG arg,
                     const char *name, void *out, ULONG outmax)
@@ -600,6 +625,7 @@ static struct FH *open_fh(struct FS *fs, ULONG key, LONG *err)
     struct FH *h = AllocMem(sizeof *h, MEMF_PUBLIC | MEMF_CLEAR);
     if (!h) { *err = ERR_NOMEM; return 0; }
     h->key = key; h->size = fs->fi.size;
+    h->next = fs->files; fs->files = h;
     return h;
 }
 
@@ -947,7 +973,12 @@ void fs_main(struct BMHDDev *d, ULONG unit)
                 break;
             }
             case 1007:                                        /* END */
-                if (pk->dp_Arg1) FreeMem((APTR)pk->dp_Arg1, sizeof(struct FH));
+                if (pk->dp_Arg1) {
+                    struct FH **p = &fs->files;
+                    while (*p && *p != (struct FH *)pk->dp_Arg1) p = &(*p)->next;
+                    if (*p) *p = (*p)->next;
+                    FreeMem((APTR)pk->dp_Arg1, sizeof(struct FH));
+                }
                 r1 = DOSTRUE;
                 break;
             case 25:                                          /* DISK_INFO */

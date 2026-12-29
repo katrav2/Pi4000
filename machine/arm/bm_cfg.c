@@ -47,6 +47,7 @@ int         bm_boot_ntsc;
 int         bm_boot_ecs;
 uint32_t    bm_boot_z2_mb = 0;
 uint32_t    bm_boot_z3_mb = 128;
+uint32_t    bm_boot_fakeid;                  /* 0 off, 1 UAE (boards/frf_fakeid.c) */
 const void *bm_boot_rom;
 uint32_t    bm_boot_rom_size;
 
@@ -72,6 +73,7 @@ typedef struct {
     int ecs, ntsc, chip_kb, z2_mb, z3_mb;
 } msys_t;
 
+static int    fakeid;                       /* the setting; bm_boot_fakeid: what the Amiga started with */
 static cfg_t  cfgs[CFG_MAX];
 static int    ncfg, cur_cfg = -1, sel_cfg = -1;
 static rom_t  roms[ROM_MAX];
@@ -938,6 +940,8 @@ static void card_load(void)
         if (c[0]) { extern volatile int bm_bt_enable; bm_bt_enable = !(ieq(c, "off") || ieq(c, "0") || ieq(c, "false")); }
         kv_get(ini_text, "cd0auto", c, sizeof c);    /* v1.47: the driver mounts CD0 itself */
         { extern volatile int bm_cd_auto; bm_cd_auto = ieq(c, "on") || ieq(c, "an") || ieq(c, "1"); }
+        kv_get(ini_text, "identify", c, sizeof c);   /* what Amiga software takes Pi4000 for */
+        fakeid = ieq(c, "uae");
         kv_get(ini_text, "amiganet", c, sizeof c);   /* v1.47: lan = the Amiga's own address in the home network */
         { extern volatile int bm_anet_lan; bm_anet_lan = ieq(c, "lan"); }
         kv_get(ini_text, "gpiojoy", c, sizeof c);     /* v1.57: Atari joysticks on GPIO (bm_gpio_joy.c, PR #33) */
@@ -952,6 +956,8 @@ static void card_load(void)
         }
         kv_get(ini_text, "usbauto", c, sizeof c);     /* v1.57: mount a USB stick when plugged in */
         { extern volatile int bm_usb_auto; bm_usb_auto = ieq(c, "on") || ieq(c, "an") || ieq(c, "1"); }
+        kv_get(ini_text, "log", c, sizeof c);         /* v1.94: F11 -> System -> Log; not there: log.txt decides */
+        { extern volatile int bm_log_want; if (c[0]) bm_log_want = ieq(c, "on") || ieq(c, "an") || ieq(c, "1"); }
         kv_get(ini_text, "smoothscroll", c, sizeof c);   /* v1.75: the Amiga follows the display (bm_follow.h); v1.81: hdmi = the other way round */
         { extern volatile int bm_follow_on; bm_follow_on = ieq(c, "hdmi") ? 2 : ieq(c, "on") || ieq(c, "an") || ieq(c, "1");
 #ifdef AGA_PI5
@@ -1086,6 +1092,8 @@ void bm_cfg_boot(void)
     if (!msys.z2_mb) msys.z3_mb = msys_boot.z3_mb = 128;
     bm_boot_z3_mb = (uint32_t)msys.z3_mb;             /* 0 with the Zorro II card */
     bm_boot_z2_mb = (uint32_t)msys.z2_mb;
+    bm_boot_fakeid = (uint32_t)fakeid;
+    if (fakeid) kprintf("[BM-CFG] fake identity: UAE\n");
 
     frf_boot_progress(15);
     int eff = kick_effective(msys.kick, cfgs[cur_cfg].text);
@@ -1521,6 +1529,7 @@ int  bm_flp_up(void)
     return bm_flp_list();
 }
 
+/* 1 in, -2 the disk in the drive is not saved or no ADF, -5 no memory, others: not read */
 static int load_adf(const char *path, int drive, int shared)
 {
     extern int aga_disk_insert_image(int, const uint8_t *, uint32_t);
@@ -1534,7 +1543,7 @@ static int load_adf(const char *path, int drive, int shared)
     rc = shared ? aga_disk_insert_image(drive, flp_buf, f.size)
                 : (aga_boot_insert_adf(drive, flp_buf, f.size, 0) == 0 ? 1 : 0);   /* writable */
     if (rc == 1) scopy(drv_path[drive], path, sizeof drv_path[0]);
-    return rc == 1 ? 1 : rc == -2 ? -2 : -4;
+    return rc == 1 ? 1 : rc == -2 ? -2 : rc == -3 ? -5 : -4;
 }
 
 /* ---- saving what the Amiga wrote to a floppy back into its ADF file ----
@@ -1888,7 +1897,7 @@ int  bm_osd_hdmi_changed(void) { return hdmi_native != hdmi_native_boot; }
 void bm_osd_hdmi_native_set(int on) { if (hdmi_native >= 0) hdmi_native = on >= 0 && on <= 4 && on != 3 ? on : 4; }
 int  bm_osd_needs_restart(void)
 {
-    return sel_cfg != cur_cfg || hd_changed || real_flp != real_flp_boot || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot ||
+    return sel_cfg != cur_cfg || hd_changed || real_flp != real_flp_boot || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot || bm_osd_fakeid_changed() ||
            msys.kick != msys_boot.kick || msys.ecs != msys_boot.ecs ||
            msys.ntsc != msys_boot.ntsc || msys.chip_kb != msys_boot.chip_kb || msys.z2_mb != msys_boot.z2_mb || msys.z3_mb != msys_boot.z3_mb;
 }
@@ -1964,6 +1973,9 @@ void bm_osd_chip_step(int dir)
 }
 int  bm_osd_z2_mb(void) { return msys.z2_mb; }
 void bm_osd_z2_step(int dir) { (void)dir; msys.z2_mb = msys.z2_mb ? 0 : 8; msys.z3_mb = msys.z2_mb ? 0 : 128; }
+int  bm_osd_fakeid(void) { return fakeid; }
+void bm_osd_fakeid_step(int dir) { (void)dir; fakeid = !fakeid; }    /* off, UAE */
+int  bm_osd_fakeid_changed(void) { return fakeid != (int)bm_boot_fakeid; }
 int  bm_osd_z3_mb(void) { return msys.z3_mb; }
 void bm_osd_z3_step(int dir)
 {
@@ -2277,6 +2289,33 @@ static int kbjoy_from_text(const char *t)
     return 0;                                   /* none, joy0 ...: no keyboard joystick */
 }
 
+static void ini_now(const char *key, int on)
+{
+    bm_file_t f;
+    if (!sd_ok || !ini_text) return;
+    kv_set(ini_text, &ini_len, INI_CAP, key, on ? "on" : "off");
+    bm_fat_invalidate();
+    if (bm_fat_find("amiga/dat/bm-amiga.ini", &f) || bm_fat_rewrite(&f, ini_text, ini_len))
+        kprintf("[BM-CFG] %s=%s not written to bm-amiga.ini\n", key, on ? "on" : "off");
+}
+
+/* v1.94: F11 -> System -> Log. At once, and noted without "Save": whoever looks
+   for a fault restarts next. Only this line changes in the file - ini_text is
+   what is on the card. Runs where Save runs. */
+void bm_osd_log_set(int on)
+{
+    extern volatile int bm_log_want;
+    bm_log_want = !!on;
+    ini_now("log", on);
+}
+/* v1.98: F11 -> Bluetooth, at the top: at once and noted without "Save", as WLAN */
+void bm_osd_bt_set(int on)
+{
+    extern volatile int bm_bt_enable;
+    bm_bt_enable = !!on;
+    ini_now("bluetooth", on);
+}
+
 void bm_osd_defaults(void)
 {
     if (sel_cfg < 0) return;
@@ -2413,8 +2452,10 @@ int bm_osd_save_restart(const int disp[BMD_N])
     {
         kv_set(ini_text, &ini_len, INI_CAP, "kb_auto", bm_kb_auto ? "on" : "off");
         kv_set(ini_text, &ini_len, INI_CAP, "rctrl", bm_rctrl_ramiga ? "amiga" : "ctrl");
+        { extern volatile int bm_bt_enable; kv_set(ini_text, &ini_len, INI_CAP, "bluetooth", bm_bt_enable ? "on" : "off"); }
         { extern volatile int bm_anet_lan; kv_set(ini_text, &ini_len, INI_CAP, "amiganet", bm_anet_lan ? "lan" : "nat"); }
         { extern volatile int bm_cd_auto; kv_set(ini_text, &ini_len, INI_CAP, "cd0auto", bm_cd_auto ? "on" : "off"); }
+        kv_set(ini_text, &ini_len, INI_CAP, "identify", fakeid ? "uae" : "off");
         { extern volatile int bm_usb_auto; kv_set(ini_text, &ini_len, INI_CAP, "usbauto", bm_usb_auto ? "on" : "off"); }
     }
     {   char t[4] = { (char)('0' + pi_clock_pct / 100), (char)('0' + pi_clock_pct / 10 % 10), (char)('0' + pi_clock_pct % 10), 0 };

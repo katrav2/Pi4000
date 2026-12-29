@@ -22,8 +22,18 @@ void aga_hdmi_fx_value(int v);
 void aga_hdmi_fx_param(int k);
 void aga_hdmi_voice_param(int k);
 
+void aga_hdmi_ahi_nibble(int d);
+void aga_hdmi_ahi(int on);
+void aga_diag_select(uint16_t v);
+#include "bm_ahi_port.h"
+
 static int frf_virtual_aga_picture_write(uint64_t far, int size, uint64_t raw)
 {
+    /* the AHI driver asks for a counter; the chipset gets the word as well */
+    if (far == 0xDFF1E8u && size == 2) {
+        if (bm_ahi_select((uint32_t)raw)) aga_diag_select((uint16_t)raw);
+        return 0;
+    }
     if (far != 0xDFF1F2u || size != 2) return 0;
     uint32_t v = (uint32_t)raw & 0xffffu;
 #ifdef FRF_SNAP_DEV_CAPTURE
@@ -55,6 +65,8 @@ static int frf_virtual_aga_picture_write(uint64_t far, int size, uint64_t raw)
     if ((v & 0xFFFEu) == 0x5160u) { aga_hdmi_monitor((int)(v & 1u)); return 1; }
     if ((v & 0xFFC2u) == 0x5200u) { aga_hdmi_fx_value((int)((v & 1u) | ((v >> 1) & 30u))); return 1; }
     if ((v & 0xFFE2u) == 0x5240u) { aga_hdmi_fx_param((int)((v & 1u) | ((v >> 1) & 14u))); return 1; }
+    if (bm_ahi_nibble(v) >= 0) { aga_hdmi_ahi_nibble(bm_ahi_nibble(v)); return 1; }     /* aga-hdmi.audio (tools/ahi) */
+    if ((v & 0xFFFEu) == 0x5894u) { aga_hdmi_ahi((int)(v & 1u)); return 1; }
     if ((v & 0xFFE2u) == 0x5260u) { aga_hdmi_voice_param((int)((v & 1u) | ((v >> 1) & 14u))); return 1; }
     return 0;
 }
@@ -1631,7 +1643,7 @@ int SYSReadValFromAddr(uint64_t *value, uint64_t *value2, int size, uint64_t far
     }
 #endif
 #ifdef FRF_VIRTUAL_AGA
-    if (!aga_mode && far == 0xDFF1EA && size == 2) { *value = aga_diag_read_word(); return 1; }
+    if (far == 0xDFF1EA && size == 2 && (!aga_mode || bm_ahi_read())) { *value = aga_diag_read_word(); return 1; }
 #else
     if (far == 0xDFF1EA && size == 2) { *value = aga_diag_read_word(); return 1; }
 #endif

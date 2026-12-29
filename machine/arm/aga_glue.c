@@ -2373,17 +2373,19 @@ extern void *tlsf;
 extern void *tlsf_malloc(void *handle, uintptr_t size);
 extern void  tlsf_free(void *handle, void *ptr);
 extern void *memset(void *ptr, int fill, uintptr_t sz);
+#include "bm_diskmem.h"                  /* floppy images: memory of their own */
 
 void *calloc(uintptr_t n, uintptr_t size)
 {
-    void *p = tlsf_malloc(tlsf, n * size);
+    void *p = dm_alloc(n * size);
+    if (!p) p = tlsf_malloc(tlsf, n * size);
     if (p) memset(p, 0, n * size);
     return p;
 }
 
 void free(void *p)
 {
-    if (p) tlsf_free(tlsf, p);
+    if (p && !dm_free(p)) tlsf_free(tlsf, p);
 }
 
 #ifdef FRF_SNAP_DEV_CAPTURE
@@ -4161,7 +4163,7 @@ int aga_disk_slot_insert(int drive,int slot)
     lock();
     int rc=aga_disk_swap(aga,drive,dsk_slot[slot],dsk_slot_size[slot],1);
     unlock();
-    __atomic_store_n(&frf_disk_present[drive],(uint8_t)(rc==0),__ATOMIC_RELEASE);
+    if(rc==0)__atomic_store_n(&frf_disk_present[drive],1u,__ATOMIC_RELEASE);
     if(rc) {
         kprintf("[AGA] OSD floppy DF%d insert slot %d failed rc=%d\n",drive,slot+1,rc);
         return 0;
@@ -4171,7 +4173,8 @@ int aga_disk_slot_insert(int drive,int slot)
     return 1;
 }
 /* BM-Amiga F12: insert an image read from amiga/adf (the core copies it).
- * 1 ok, -2 the image in the drive was written to, 0 failed. */
+ * 1 ok, -2 the image in the drive was written to, -3 no memory, 0 failed.
+ * If it fails, the drive is as it was before (aga_disk_swap). */
 int aga_disk_insert_image(int drive, const uint8_t *buf, uint32_t size)
 {
     if (!aga_enabled || !aga || drive < 0 || drive >= AGA_MAX_DRIVES || !buf) return 0;
@@ -4179,9 +4182,9 @@ int aga_disk_insert_image(int drive, const uint8_t *buf, uint32_t size)
     lock();
     int rc = aga_disk_swap(aga, drive, buf, size, 0);   /* Pi4000: writable, saved back (bm_cfg.c) */
     unlock();
-    __atomic_store_n(&frf_disk_present[drive], (uint8_t)(rc == 0), __ATOMIC_RELEASE);
-    kprintf("[AGA] F12: DF%d <- %u KB image, rc=%d\n", drive, size >> 10, rc);
-    return rc == 0 ? 1 : 0;
+    if (rc == 0) __atomic_store_n(&frf_disk_present[drive], 1u, __ATOMIC_RELEASE);
+    kprintf("[AGA] F12: DF%d <- %u KB image, rc=%d%s\n", drive, size >> 10, rc, rc == -3 ? " (no memory)" : "");
+    return rc == 0 ? 1 : rc == -3 ? -3 : 0;
 }
 
 static int slot_insert(int n)
@@ -4421,7 +4424,7 @@ int aga_disk_command(unsigned cmd)
             return 0;
         }
         lock(); int r = aga_disk_swap(aga, n, src, size, wprot); unlock();
-        __atomic_store_n(&frf_disk_present[n],(uint8_t)(r==0),__ATOMIC_RELEASE);
+        if(r==0)__atomic_store_n(&frf_disk_present[n],1u,__ATOMIC_RELEASE);
         if (n == 0 && r == 0) {
             if (!dsk_slot[0]) dsk_slot[0] = calloc(1, 1802240);
             if (dsk_slot[0]) { memcpy(dsk_slot[0], src, size); dsk_slot_size[0] = size; }
@@ -4448,6 +4451,7 @@ void aga_machine_reset(void)
 #ifdef FRF_SNAP_DEV_CAPTURE
     frf_snap_reset_session();
 #endif
+    aga_hdmi_ahi(0);                          /* the AHI driver's ring is gone with the system that made it */
     if (!aga_enabled || !aga) return;
     lock();
     uint16_t ctrl = aga_peek_reg(aga, 0x1F2), win[4];

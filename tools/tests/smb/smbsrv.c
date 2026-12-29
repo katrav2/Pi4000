@@ -87,3 +87,4 @@ int main(int argc,char**argv){
     kprintf("[H] rx %lu tx %lu txdrop %lu rxdrop(pool) %lu\n",rxn,txn,txdrop,rxdrop); }
     usleep(getenv("LOOPUS")?atoi(getenv("LOOPUS")):200); }
 }
+int bm_upd_busy(void) { return 0; }

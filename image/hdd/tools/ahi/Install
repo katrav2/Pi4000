@@ -1,0 +1,35 @@
+; Pi4000: AHI sound straight on HDMI. In a Shell, in this folder: Execute Install
+FailAt 21
+If NOT EXISTS DEVS:ahi.device
+  Echo "AHI is not installed (DEVS:ahi.device). Nothing was changed."
+  Quit 10
+EndIf
+; AHI does not open a driver newer than itself: this one is version 6
+Version >NIL: DEVS:ahi.device 6 FILE
+If WARN
+  Echo "This driver needs AHI 6, DEVS:ahi.device is older. Nothing was changed."
+  Echo "AHI 6.0: aminet.net, driver/audio/m68k-amigaos-ahiusr.lha"
+  Quit 10
+EndIf
+If NOT EXISTS aga-hdmi.audio
+  Echo "Please CD into the folder of this script first."
+  Quit 10
+EndIf
+If NOT EXISTS DEVS:AHI
+  MakeDir DEVS:AHI
+EndIf
+If NOT EXISTS DEVS:AudioModes
+  MakeDir DEVS:AudioModes
+EndIf
+Copy aga-hdmi.audio DEVS:AHI/aga-hdmi.audio
+If WARN
+  Echo "DEVS:AHI/aga-hdmi.audio could not be written."
+  Quit 20
+EndIf
+Copy AGA-HDMI DEVS:AudioModes/AGA-HDMI
+If WARN
+  Echo "DEVS:AudioModes/AGA-HDMI could not be written."
+  Quit 20
+EndIf
+Echo "Installed. Restart the Amiga, then choose in Prefs/AHI:"
+Echo "AGA-STORM HDMI:HiFi 24 bit stereo++, 48000 Hz"

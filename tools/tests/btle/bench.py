@@ -214,6 +214,19 @@ async def round_(exe, sc, addr, hides=False):
     await pi.start(); await pad.here()
     check(await pi.wait('is back', 5) and await pi.wait(': ready', 5), 'the Pi off and on: it comes back, with the key from the card')
     await tour(pi, pad)
+    # v1.98: Bluetooth off and on in the menu: hung up, not let in, no search; then back by itself
+    n = len(pi.log); pi.do('b'); ok = await pi.wait('disconnected', 4, n); await asyncio.sleep(.3); await pad.here(); pi.do('s'); await asyncio.sleep(3)
+    pi.do('l'); await asyncio.sleep(.2)
+    check(ok and pi.last('STATUS') == 'STATUS off' and not any('is back' in l or 'searching' in l for l in pi.log[n:]) and 'scanning 0 paired 1 pads 0 scan 0' in pi.last('LISTED'), 'Bluetooth off in the menu: hung up, not let in, no search')
+    n = len(pi.log); pi.do('b')
+    check(await pi.wait('is back', 6, n) and await pi.wait(': ready', 6, n), 'on again: it is back by itself')
+    await tour(pi, pad)
+    # off in the middle of a search, and on again
+    n = len(pi.log); pi.do('s'); await asyncio.sleep(1); pi.do('b'); await pi.wait('disconnected', 4, n); await asyncio.sleep(.5); pi.do('l'); await asyncio.sleep(.2)
+    check('LISTED 0 scanning 0' in pi.last('LISTED') and pi.last('STATUS') == 'STATUS off', 'off during a search: it stops')
+    n = len(pi.log); pi.do('b'); await asyncio.sleep(.3); await pad.here()
+    check(await pi.wait('is back', 6, n) and await pi.wait(': ready', 6, n), 'and on again: back')
+    check(not any('error' in l and 'error 00' not in l for l in pi.log), 'the radio took every command')
     # it has lost the key and hangs up as soon as it is connected: after the second time the menu says so
     for i in range(2):
         n = len(pi.log); await pad.conn.disconnect() if pad.conn else None; await asyncio.sleep(.4)

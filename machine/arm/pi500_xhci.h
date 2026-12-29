@@ -141,7 +141,9 @@ static struct {
     STATE(X)
 #undef X
 } ctls[CONTROLLERS];
-static unsigned now_ctl;
+#ifndef BM_USB_PAD
+static unsigned now_ctl;                                 /* else in bm_xhci.c */
+#endif
 static void use_controller(unsigned n)
 {
     if (n == now_ctl) return;
@@ -183,7 +185,7 @@ void pi500_usb_start(void)
         use_controller(n);
         LOG("[XHCI] controller %u:\n", n);
         scan_ports();
-        for (int i = 0; i < neps; i++) { if (eps[i].kind == 1) bm_xhci_keyboards++; else bm_xhci_mice++; }
+        for (int i = 0; i < neps; i++) { if (eps[i].kind == 1) bm_xhci_keyboards++; else if (eps[i].kind == 2) bm_xhci_mice++; }
     }
     kprintf("[XHCI] ready: %u keyboard(s), %u mouse/mice\n", bm_xhci_keyboards, bm_xhci_mice);
 }
@@ -202,7 +204,7 @@ void pi500_usb_show(void)
             struct hidep *h = 0;
             for (int i = 0; i < neps; i++)
                 if (((d3 >> 10) & 0x3f) == TRB_EV_TRANSFER && eps[i].slot == (int)(d3 >> 24) && eps[i].dci == (int)(d3 >> 16 & 0x1f)) h = &eps[i];
-            if (h) {
+            if (h && h->kind < 3) {                                  /* a controller's go the normal way */
                 const uint8_t *b = h->buf;
                 if (lines++ < 24)
                     kprintf("[PI500] %s (%u): %02x %02x %02x %02x %02x %02x %02x %02x\n", h->kind == 1 ? "key" : "mouse",
@@ -238,6 +240,7 @@ void bm_xhci_main(void)
             ua_service();
             gwu_service();
             msc_service();                                           /* v1.57: the stick's sectors for core 2 */
+            pads_service();                                          /* v1.96: USB controllers */
             if (again) { scan_ports(); scan_hubs(); }                /* a device plugged in or out */
         }
         fan_service();

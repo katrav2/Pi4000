@@ -216,7 +216,7 @@ The ones most people need:
   USB sound card (Pi 4 and 400).
 - **Controllers:** F11 → Bluetooth → Search controllers. The Pi 500 and Pi 5
   take [one at a time](../KNOWN_ISSUES.md). USB controllers work on
-  the Pi 3 and [Pi 4 / Pi 400](#usb-controllers-on-pi-4-and-pi-400).
+  the Pi 3 and [Pi 4, 400, 500 and 5](#usb-controllers-on-pi-4-and-pi-400).
   To play with the keyboard, choose F11 → Controller → Keyboard joystick.
   **Arrows+Ctrl+Alt** also has button 2 (Alt), for games that jump with it.
 - **WLAN:** F11 → WLAN:
@@ -228,6 +228,12 @@ The ones most people need:
 - **RAM:** F11 → Memory. Chip RAM up to 2 MB. **Fast RAM: Max** is everything there
   is (Zorro III and the Pi's own memory) and right for nearly everything. **8 MB** is
   a Zorro II card alone, for old programs that only know 24-bit addresses.
+- **AHI sound on HDMI:** programs that play through AHI can go to HDMI in 16 or 24
+  bits instead of through Paula. Needs AHI 6. The driver and how to install it: `amiga/hdd/tools/ahi`.
+- **Fake identity:** F11 → System → Fake identity → **UAE**, then Save (the Amiga restarts).
+  Software that looks for UAE by its expansion cards (manufacturer 2011), such as
+  `DetectUAE` in Coffin, then takes Pi4000 for UAE. Off as shipped.
+  Coffin R65 then picks the sound driver `uae.audio`, which crashes here: use the AHI driver above.
 
 ### Bluetooth controllers
 
@@ -237,7 +243,8 @@ on a Pi 500 with a PlayStation 4 type controller, not with Bluetooth LE, and not
 1. Put the controller into pairing mode. Xbox: hold the small button at the top
    until the Xbox button blinks fast. PlayStation 4: Share + PS. Switch Pro: the
    small button at the top.
-2. **F11 → Bluetooth → Search controllers**, about 15 seconds.
+2. **F11 → Bluetooth → Search controllers**, about 15 seconds. The switch at the
+   top (since v1.98) must be **On**.
 3. Choose the controller, Enter. From then on it connects by itself when it is
    switched on.
 
@@ -248,7 +255,12 @@ on a Pi 500 with a PlayStation 4 type controller, not with Bluetooth LE, and not
 | Xbox Series X and S, Xbox One with newer firmware, others with Bluetooth LE | New in v1.85, not confirmed yet |
 | Xbox One before 2016 (the plastic around the Xbox button is a separate piece) | No Bluetooth in it: use a cable |
 
-### USB controllers on Pi 4 and Pi 400
+<a id="usb-controllers-on-pi-4-and-pi-400"></a>
+
+### USB controllers on Pi 4, 400, 500 and 5
+
+On the **Pi 500** and **Pi 5** since v1.96, with the same controllers as on the
+Pi 4 and in any of the USB sockets. Not confirmed on a real one yet.
 
 Plug in the controller or receiver before starting Pi4000 or while it is
 running. The first controller uses Amiga port 2 by default. To change the
@@ -277,8 +289,7 @@ way, so set them up in **F11 → CD32 pad**. A wireless receiver reserves one of
 the two USB controller places even when the controller is off. If a GPIO
 joystick is enabled on the same Amiga port, it takes priority. On a **Pi 3**
 simple HID controllers, Xbox 360 and Xbox One with a cable work; those Xbox
-controllers give only directions and fire there. The **Pi 500** and **Pi 5** have no support
-for USB controllers yet.
+controllers give only directions and fire there.
 
 **CD32 pad** (v1.68, all models, USB and Bluetooth): only for a pad of the
 CD32, or a controller that is to be exactly that. With **F11 → CD32 pad →
@@ -341,8 +352,7 @@ Your files, the settings and `config.txt` stay as they are. Should the power go
 away anyway: the Pi starts, and if the files were just changing places, that
 start finishes it.
 
-**Back to the version before:** F11 → System → Version before; it needs no
-WLAN. If a version does not start at all: card into the PC, open the drive
+**If a version does not start at all:** card into the PC, open the drive
 **PI4000-BOOT**, copy everything from its folder `previous` (except `files.txt`)
 over the files next to it.
 
@@ -365,6 +375,7 @@ first and copy your files back after the first start.
 |---|---|
 | AROS starts, though my ROM is on the card | Choose it: F11 → System → Kickstart, then Save |
 | My ROM is not in the menu | Wrong size, an encrypted ROM, or not directly in `amiga/rom`: see [Which file](#which-file) |
+| AROS says "Waiting for boot device" | Not a fault: AROS is running and has no disk and no DH0 yet, a new card holds none. Copy floppies (`.adf`) into `amiga/adf` or a hard disk (`.hdf`) into `amiga/hdf`, then insert one with F12 or choose DH0 in F11 |
 | "Insert disk" picture | Correct when there is no disk and no DH0. Insert one with F12 or choose DH0 |
 | My hard disk does not start | It must be DH0 and saved. `.hdf` files go into `amiga/hdf`, folders into `amiga/hdd`. Try the matching Kickstart |
 | DH0 is shown but cannot be read | It is empty: format it, see [above](#install-workbench-31-on-an-empty-disk) |
@@ -375,8 +386,12 @@ first and copy your files back after the first start.
 | A Pi 5 shows "does not run on this Raspberry Pi", or nothing | Only the newer Pi 5 ("Rev 1.1") is supported, and that is experimental. It needs the full image of v1.92 or later: [README](../README.md#raspberry-pi-5-beta) |
 | Scrolling stutters | HDMI output to `720p` or `1080p`, as above. Some monitors turn 50 Hz into 60 Hz themselves |
 
-**Make a log:** put an empty file `log.txt` into `amiga/sys` on the drive
-PI4000, start the Pi and repeat the problem. The file then holds what
-happened. Delete it afterwards, as logging slows the Amiga down a little.
+**Make a log:** switch on **F11 → System → Log** and repeat the problem. It works
+at once and stays on for the next starts, no Save needed. What happened is then in
+`amiga/sys/log.txt` on the drive PI4000. Switch it off afterwards, as logging
+slows the Amiga down a little; the file stays, but nothing more is written.
+
+No picture, so no menu? If the switch was never used, an empty file `log.txt`
+in `amiga/sys` turns the log on too. Before v1.94 that is the only way.
 
 More known limits: [KNOWN_ISSUES.md](../KNOWN_ISSUES.md).

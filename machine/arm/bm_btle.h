@@ -772,7 +772,7 @@ static void le_meta(const uint8_t *p, int n)
 static int le_gone(conn_t *c, uint8_t why)
 {
     le_t *l = le_of(c);
-    if (why == 0x3e && c->outgoing && l->tries < 3 && l->g == G_NONE) {      /* the first packets got lost: usual with LE */
+    if (why == 0x3e && bm_bt_enable && c->outgoing && l->tries < 3 && l->g == G_NONE) {      /* the first packets got lost: usual with LE */
         l->tries++; c->handle = 0xffff; l->sm = SM_NONE; l->rxneed = 0;
         kprintf("[BT] LE: once more\n");
         le_page(c);

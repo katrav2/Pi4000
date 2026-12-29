@@ -51,6 +51,7 @@ int main(int c, char **v)
             if (m == 's') bm_bt_scan();
             if (m >= '0' && m <= '3') bm_bt_pair(m - '0');
             if (m == 'f') bm_bt_forget();
+            if (m == 'b') bm_bt_enable = !bm_bt_enable;
             if (m == 'l') { for (int i = 0; i < nfound; i++) printf("FOUND %d %s\n", i, bm_bt_found_name(i)); printf("LISTED %d scanning %d paired %d pads %d scan %d\n", nfound, scanning, nkeys, bm_bt_pads(), le_scan); }
             if (m == 'q') return 0;
         }

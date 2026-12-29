@@ -111,11 +111,12 @@ const char *bm_upd_line(int i)
 }
 
 static int step;                                /* within the state */
+static uint32_t bar_all;                        /* bytes to look through, 0: the bar goes another way */
 static void fail(int e)
 {
     kprintf("[UPDATE] stopped: error %d (step %d)\n", e, step);
     bm_https_stop();
-    failure = e; step = 0;
+    failure = e; step = 0; bar_all = 0;
     if (bm_upd_busy()) bm_upd_let_go();
     back = 0;
     state = BM_UPD_FAILED;
@@ -562,6 +563,20 @@ static int unpack_more(const uint8_t **d)
 
 static int d_find(int boot, const char *p, bm_file_t *f) { return boot ? bfat_find(p, f) : bm_fat_find(p, f); }
 static int d_read(int boot, const bm_file_t *f, uint32_t at, void *b, uint32_t n) { return boot ? bfat_read_at(f, at, b, n) : bm_fat_read_at(f, at, b, n); }
+/* The bar while the files are looked through and change places: it goes from
+   bar_from to 99 with every piece read from the card, so it never stands still. */
+static uint32_t bar_done; static int bar_from;
+#define LOOK_TO   8                             /* % of the bar: what differs? */
+#define UNPACK_TO 60                            /* ... unpacking; the rest: looking through, changing places */
+static void bar_begin(int from, uint32_t all) { bar_from = from; bar_done = 0; bar_all = all ? all : 1; percent = from; }
+static void bar_more(uint32_t n)
+{
+    if (!bar_all) return;
+    bar_done += n;
+    int p = bar_from + (int)((uint64_t)bar_done * (uint32_t)(99 - bar_from) / bar_all);
+    if (p > 99) p = 99;
+    if (p > percent) percent = p;
+}
 /* the CRC-32 of a file: 1 it is this one, 0 not, <0 cannot read */
 static int crc_of(int boot, const char *path, uint32_t *crc, uint32_t *size)
 {
@@ -573,6 +588,7 @@ static int crc_of(int boot, const char *path, uint32_t *crc, uint32_t *size)
         if (d_read(boot, &f, at, buf, n) != (int)n) return -2;
         c = (uint32_t)mz_crc32(c, buf, n);
         at += n;
+        bar_more(n);
     }
     *crc = c; *size = (uint32_t)f.size;
     return 0;
@@ -810,6 +826,7 @@ static int prepare(void)
     for (int i = 0; i < nents; i++) {
         ent_t *x = &ents[i];
         if (x->boot > 1) continue;
+        percent = i * LOOK_TO / nents;
         x->take = !is_this(x->boot, name_of(x), x->crc, x->size);
         if (!x->take) continue;
         work_all += x->size;
@@ -895,7 +912,7 @@ static void all_done(void)
     bm_file_t f;
     if (!bm_fat_find(ZIP_PATH, &f)) bm_fat_delete(ZIP_PATH);
     kprintf("[UPDATE] v%s is in place - restart\n", ver);
-    percent = 100; step = 0;
+    percent = 100; step = 0; bar_all = 0;
     state = BM_UPD_DONE;
 }
 static void stop(int e)
@@ -1000,6 +1017,31 @@ static void load_round(void)
     }
 }
 
+/* bytes that decide() and do_switch() read: the old file, and the new one in
+   the folder; one of the same size in place is read there, too */
+static uint32_t bar_need(void)
+{
+    uint32_t all = 0; bm_file_t f;
+    for (int i = 0; i < nents; i++) {
+        const ent_t *x = &ents[i];
+        if (x->boot != 1 || !x->take) continue;
+        all += x->size;
+        if (!bfat_find(name_of(x), &f)) all += (uint32_t)f.size * (f.size == x->size ? 3u : 1u);
+    }
+    return all;
+}
+/* the same for the way back, from the list in the folder */
+static uint32_t bar_need_back(void)
+{
+    char a[12], b[12]; const char *s; item_t x; bm_file_t f; uint32_t all = 0;
+    if (!read_files("update", a, b, &s)) while (rd_item(&s, &x) == 1) {
+        all += x.size;
+        if (!bfat_find(x.name, &f) && f.size == x.size) all += 2u * x.size;
+    }
+    drop_list();
+    return all;
+}
+
 static void install_round(void)
 {
     int r;
@@ -1019,9 +1061,9 @@ static void install_round(void)
         return;
     case 1:
         r = unpack_step();
-        percent = (int)((uint64_t)work_done * 95u / work_all);
+        percent = LOOK_TO + (int)((uint64_t)work_done * (UNPACK_TO - LOOK_TO) / work_all);
         if (r < 0) { stop(-r); return; }
-        if (r) step = 2;
+        if (r) { bar_begin(UNPACK_TO, bar_need()); step = 2; }
         return;
     case 2:
         r = decide();
@@ -1034,7 +1076,7 @@ static void install_round(void)
         if (!buf) buf = u_alloc(PIECE);
         if (!buf) { stop(BM_UPDE_MEM); return; }
         if (bfat_mount(1) || wipe("update", 7) || bfat_rename("previous", "", "update")) { stop(BM_UPDE_CARD); return; }
-        percent = 50;
+        bar_begin(5, bar_need_back());
         step = 4;
         return;
     case 4:

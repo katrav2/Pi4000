@@ -9,6 +9,7 @@
 #define bm_fat_is_exfat     bfat_is_exfat
 #define bm_fat_find         bfat_find
 #define bm_fat_list         bfat_list
+#define bm_fat_list_all     bfat_list_all
 #define bm_fat_list_dir     bfat_list_dir
 #define bm_fat_read         bfat_read
 #define bm_fat_rewrite      bfat_rewrite

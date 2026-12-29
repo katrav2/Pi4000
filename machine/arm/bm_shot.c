@@ -26,7 +26,7 @@ static void put32be(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = 
 extern void aga_shot_prepare(void);
 extern int aga_shot_ready(void);
 extern void aga_shot_release(void);
-extern int aga_shot_rtg_line(int y, uint8_t *q);
+extern int aga_shot_line(int y, uint8_t *q);
 
 /* v1.45 (issue #16): the PNG goes to the card in pieces of OUT_N bytes - before,
    the whole file was built in memory first, next to the whole picture: at
@@ -97,7 +97,7 @@ void bm_shot_service(void)                 /* core 2 */
     __atomic_store_n(&shot_req, 0, __ATOMIC_RELEASE);   /* Print held down: one picture */
     uint8_t *rgb = 0;
     int w = 0, h = 0;
-    int gr = aga_shot_grab(&rgb, &w, &h);              /* 1: RTG line by line, while writing */
+    int gr = aga_shot_grab(&rgb, &w, &h);              /* 1: line by line, while writing */
     if (gr != 1) aga_shot_release();
     if (gr < 0 || (gr == 0 && !rgb) || w <= 0 || h <= 0) {
         if (gr == 1) aga_shot_release();
@@ -147,7 +147,7 @@ void bm_shot_service(void)                 /* core 2 */
         for (int y = 0; y < h && !pw.err; y++) {
             row[0] = 0;                                    /* filter 0 */
             if (rgb) memcpy(row + 1, rgb + (size_t)y * (uint32_t)w * 3u, (uint32_t)w * 3u);
-            else if (!aga_shot_rtg_line(y, row + 1)) memset(row + 1, 0, (uint32_t)w * 3u);   /* RTG gone meanwhile */
+            else if (!aga_shot_line(y, row + 1)) memset(row + 1, 0, (uint32_t)w * 3u);   /* RTG gone meanwhile */
             w_raw(&pw, row, line);
         }
         w_be32(&pw, (pw.b << 16) | pw.a);

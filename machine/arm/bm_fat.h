@@ -37,6 +37,10 @@ int bm_fat_find(const char *path, bm_file_t *out);
  * cb returns nonzero to stop. Returns number of entries seen or <0. */
 int bm_fat_list(const char *dir, int (*cb)(const bm_file_t *f, void *ctx), void *ctx);
 
+/* The same, but only what the Mac leaves behind is hidden (._name, .DS_Store), not
+   every name with a dot in front (v1.98). */
+int bm_fat_list_all(const char *dir, int (*cb)(const bm_file_t *f, void *ctx), void *ctx);
+
 /* Same, for a directory already found (no path walk). */
 int bm_fat_list_dir(const bm_file_t *dir, int (*cb)(const bm_file_t *f, void *ctx), void *ctx);
 

@@ -3,8 +3,11 @@
  * Diagnosis for "the menu sticks / keys get lost". Every core drops small
  * binary events into a lock-free ring (bm_log_ev); core 2 turns them into
  * text once a second, adds that second's worst timings, and every 5 s
- * rewrites amiga/sys/log.txt with everything since boot. Off unless the file
- * exists: create an empty amiga/sys/log.txt on the card to switch it on.
+ * rewrites amiga/sys/log.txt with everything since boot. Switched on and off in
+ * F11 -> System -> Log (v1.94), at once and for every start from then on. Never
+ * touched there, an empty amiga/sys/log.txt made on the card switches it on, as
+ * before - for a Pi that shows no picture. Switched off, a file that is there
+ * stays as it is.
  *
  * Times are ms since boot, with three decimals.
  */
@@ -53,9 +56,13 @@ static uint32_t now_us(void)
 
 /* type: 1 USB key change, 2 menu/Amiga took the code, 3 menu repeat step,
          4 keyboard report, 5 menu opened/closed */
-/* 1 only while amiga/sys/log.txt exists: without the file nothing is
-   collected, nothing is made, nothing is written */
+/* 1 only while the log runs: otherwise nothing is collected, nothing is made,
+   nothing is written */
 static volatile int log_on;
+/* v1.94: F11 -> System -> Log (bm_cfg.c, bm-amiga.ini log=): 1 on, 0 off,
+   -1 never touched - the file on the card decides */
+volatile int bm_log_want = -1;
+int bm_osd_log(void) { int w = bm_log_want; return w >= 0 ? w : log_on; }
 void bm_log_ev(int type, int code, int aux, uint32_t val)
 {
     if (!log_on) return;
@@ -330,6 +337,15 @@ static void second_line(void)
                 p = lstr(p, " ms, davon Datenport "); p = num(p, d[6] / 1000u, 1);
                 p = lstr(p, " ms, Einzelbefehle "); p = num(p, d[0], 1);
                 p = lstr(p, " in "); p = num(p, d[1] / 1000u, 1); p = lstr(p, " ms");
+                {   /* v1.95: frames fetched while the SD card worked */
+                    extern uint32_t bm_wlan_aside __attribute__((weak));
+                    static uint32_t as_was;
+                    if (&bm_wlan_aside) {
+                        uint32_t v = bm_wlan_aside;
+                        p = lstr(p, ", waehrend der SD-Karte geholt "); p = num(p, v - as_was, 1);
+                        as_was = v;
+                    }
+                }
             }
         }
     }
@@ -544,6 +560,15 @@ void bm_log_service(void)
     static int state;                /* 0 start, 1 running, -1 off */
     static bm_file_t f;
     static uint64_t next_sec, next_write;
+    static int seen = -1;            /* the switch as it was last time */
+    int want = bm_log_want, last = 0;
+    if (want != seen) {              /* v1.94: switched in the menu, or the settings came late */
+        seen = want;
+        if (!want) {
+            if (state != 1) { state = -1; return; }
+            last = 1;                /* what is there still goes into the file */
+        } else if (state < 0) state = 0;
+    }
     if (state < 0) return;
     uint64_t t = cnt(), hz = frq();
     if (state == 0) {
@@ -554,21 +579,18 @@ void bm_log_service(void)
            start picture is up (bm_cfg_boot_late) - wait for it (a minute
            at most) instead of switching the log off for good */
         if (!bm_osd_sd_ok()) { if (t - t0 > hz * 60u) state = -1; return; }
-        if (bm_fat_find("amiga/sys/log.txt", &f) || f.is_dir) {
-#if BM_LOG_AUTO
-            /* test builds: the log is on by itself - the file is made here */
+        if (bm_fat_find("amiga/sys/log.txt", &f)) {
+            /* switched on in the menu (or a test build): the file is made here */
             extern int bm_sys_dir(void);
+            if (want != 1 && !BM_LOG_AUTO) { state = -1; return; }
             bm_sys_dir();
-            if (bm_fat_create("amiga/sys", "log.txt", 0, &f)) { state = -1; return; }
-#else
-            state = -1; return;
-#endif
-        }
+            if (bm_fat_create("amiga/sys", "log.txt", 0, &f)) { state = -1; kprintf("[LOG] amiga/sys/log.txt cannot be made\n"); return; }
+        } else if (f.is_dir) { state = -1; return; }
         if (bm_fat_mend(&f) == 1) kprintf("[LOG] log.txt was damaged on the card - repaired\n");
-        txt = tlsf_malloc(tlsf, TXT_CAP);
+        if (!txt) txt = tlsf_malloc(tlsf, TXT_CAP);
         if (!txt) { state = -1; return; }
+        txt_len = 0; full = 0; prev_len = 0;         /* also when switched on again: from the start */
         log_on = 1;
-        txt_len = 0;
         put("Pi4000 v" BM_VERSION " - Tastatur-Protokoll (Zeit in Sekunden seit Start)\r\n");
         put("USB = was die Tastatur meldet, MENUE/AMIGA = wann es dort ankam\r\n\r\n");
         next_sec = t + hz; next_write = t + hz * 5u;
@@ -580,14 +602,20 @@ void bm_log_service(void)
         second_line();
         jit_lines();
     }
-    if (t >= next_write || log_force) {
+    if (t >= next_write || log_force || last) {
         log_force = 0;
         /* every 5 s in the first two minutes, then every 10 s */
         next_write = t + hz * (t - t0 < hz * 120u ? 5u : 10u);
         /* the file deleted meanwhile (share, file page): stop, never write
            into clusters that are no longer the log's */
         {   bm_file_t g;
-            if (bm_fat_find("amiga/sys/log.txt", &g) || g.is_dir || g.dirent_lba != f.dirent_lba) {
+            int gone = bm_fat_find("amiga/sys/log.txt", &g);
+            if (gone && want == 1) {                 /* v1.94: switched on in the menu: a new one */
+                gone = bm_fat_create("amiga/sys", "log.txt", 0, &g);
+                if (!gone) { f = g; prev_len = 0; }
+            }
+            if (!gone && want == 1 && !g.is_dir && g.dirent_lba != f.dirent_lba) { f = g; prev_len = 0; }
+            if (gone || g.is_dir || g.dirent_lba != f.dirent_lba) {
                 log_on = 0; state = -1; kprintf("[LOG] amiga/sys/log.txt gone - log off\n"); return;
             }
             /* v1.69: emptied or replaced over the share: all of it, into the file as it is now */
@@ -595,7 +623,8 @@ void bm_log_service(void)
         }
         drain();
         uint32_t n = with_kernel();
-        if (log_write(&f, out ? out : txt, out ? n : txt_len) != 0) state = -1;
+        if (last) log_on = 0;
+        if (log_write(&f, out ? out : txt, out ? n : txt_len) != 0 || last) { state = -1; log_on = 0; }
     }
 }
 

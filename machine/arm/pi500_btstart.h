@@ -57,11 +57,9 @@ static int rested(uint64_t t)
 /* from ST_IDLE to the question for the version */
 static void pi500_bt_start(uint64_t t)
 {
-    static uint64_t t0;
     switch (st) {
     case ST_IDLE:
-        if (!t0) t0 = t;
-        if (t - t0 < 12000) return;                /* the rest of the start comes first, as on the Pi 4 */
+        if (t - boot_t < 12000) return;                /* the rest of the start comes first, as on the Pi 4 */
         keys_load();
         /* off and on: after a restart the radio may still run at the fast rate */
         kprintf("[BT] starting: Pi 500, UART clock %u Hz\n", UART_CLOCK);

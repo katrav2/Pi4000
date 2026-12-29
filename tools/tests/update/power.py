@@ -41,7 +41,7 @@ def boot(p): return tree(p, 1048576)
 def data(p): return tree(p, 133120 * 512)
 def fsck(path, at, size):                       # clusters nobody owns are allowed, two owners never
     with open(path, 'rb') as f, open(w + '/p', 'wb') as o: f.seek(at); o.write(f.read(size))
-    r = subprocess.run(['fsck.fat', '-n', w + '/p'], capture_output=True, text=True).stdout
+    r = subprocess.run(['fsck.fat', '-n', w + '/p'], capture_output=True, text=True).stdout.replace(w, '')   # the folder's random name may hold a 'Bad'
     assert 'share clusters' not in r and 'chain length is < ' not in r and 'Bad' not in r, r
 
 def package(name, ini, boot_files=neu, tools=tools_new, extra=()):
@@ -67,6 +67,8 @@ def run(img, lst, pkg, what='update', **env):
     r = subprocess.run([w + '/upd', img, lst, pkg, what], capture_output=True, text=True, env=dict(os.environ, **{k: str(v) for k, v in env.items()}))
     assert r.returncode in (0, 1, 99), r.stdout + r.stderr
     assert 'bar went back' not in r.stdout, r.stdout
+    b = r.stdout.split('bar stood ')[1:]                     # and it never stands still for long (v1.96)
+    assert not b or 'state 9' not in r.stdout or int(b[0].split()[0]) < 1000, r.stdout
     return r.returncode, '\n'.join(l for l in r.stdout.split('\n') if not l.startswith('[BM-FAT]'))
 ini = 'version=%s\r\nfrom=%s\r\n' % (new, here)
 Z, L, I, T = w + '/p.zip', w + '/l.json', w + '/good.img', w + '/t.img'

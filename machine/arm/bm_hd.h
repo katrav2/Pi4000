@@ -57,6 +57,10 @@ enum { BMHD_READ = 1, BMHD_WRITE = 2,
        BMHD_CD_STOP = 19,
        BMHD_CD_VOLUME = 20 };/* lba = left channel, volume, right channel, volume (a byte
                                 each; SCSI mode page 0E: channel 0 none, 1 left, 2 right)   */
+/* v1.98 (issue #65): the keys the Amiga still holds, after a request that failed
+   with -103 (no key left): lba = 1 the first part, count = keys (uint32) in data,
+   arg = 1 the last part. Then the unit's other keys are free again: result their number */
+#define BMHD_FS_KEEP 21u
 
 #define BMHD_UF_FOLDER 1u    /* bmhd_unit.flags: a folder, not an image */
 

@@ -34,6 +34,9 @@ static void one(uint32_t lba, uint32_t n, int woff, int roff, int wsingle, int r
 }
 int main(void){
   int rc=bm_sd_init(); kprintf("init %d, %u sectors\n",rc,bm_sd_sectors()); if(rc) { kprintf("DONE fails 1\n"); return 1; }
+#ifdef NO_CMD23
+  { extern int test_cmd23(int); test_cmd23(-1); }                       /* as a card that does not know it */
+#endif
   static const uint32_t ns[]={1,2,3,7,64,128,129,1024,1025,1500};
   uint32_t lba=2048;
   for(unsigned k=0;k<sizeof ns/sizeof ns[0];k++) for(int m=0;m<4;m++) for(int al=0;al<2;al++){ one(lba,ns[k],al?1:0,al?3:0,m&1,(m>>1)&1); lba+=ns[k]+5; }
@@ -68,4 +71,7 @@ int main(void){
     /* three failures in a row switch it off for good */
     test_force_single(0); test_break_at(1); for(int k=0;k<3;k++) bm_sd_read(9000,8,rb); test_break_at(0xffffffffu); kprintf("after 3 failures: multi off %d\n",test_multi_off()); if(!test_multi_off()) fails++;
     for(int i=0;i<8*512;i++) wb[i]=rnd(); bm_sd_write(9000,8,wb); bm_sd_read(9000,8,rb); for(int i=0;i<8*512;i++) if(wb[i]!=rb[i]){ fails++; break; } }
+#ifdef AGA_PI3
+  { extern int test_cmd23(int); kprintf("block count (CMD23): %d\n",test_cmd23(2)); }
+#endif
   kprintf("DONE fails %d\n",fails); return 0; }

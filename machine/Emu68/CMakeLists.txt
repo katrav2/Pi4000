@@ -374,7 +374,7 @@ endif()
 # FRF standalone USB: TinyUSB/DWC2 is the distribution-supported host
 # (Pi3 CPU1). USPi is legacy only and must not be used for release builds.
 if(FRF_VIRTUAL_AGA)
-    target_sources(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/boards/frf_z3ram.c ${CMAKE_SOURCE_DIR}/src/boards/frf_z2ram.c)
+    target_sources(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/boards/frf_z3ram.c ${CMAKE_SOURCE_DIR}/src/boards/frf_z2ram.c ${CMAKE_SOURCE_DIR}/src/boards/frf_fakeid.c)
 endif()
 
 if(FRF_WIFI_GUEST_COMPAT)
@@ -624,9 +624,12 @@ if(AGA_PISTORM)
             PROPERTIES COMPILE_FLAGS "-Wno-unused-parameter -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
         # Pi4000: the Pi 4 / Pi 400 has no DWC2 USB stack - its own xHCI (VL805)
         if(NOT FRF_USB_HOST)
-            if(NOT AGA_PI3 AND NOT AGA_PI5)
+            # USB controllers: Pi 4/400 since v1.61, Pi 500 and Pi 5 since v1.96
+            if(NOT AGA_PI3)
                 target_sources(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/frf_usb/tinyusb/frf_r19_hid_descriptor.c)
                 set_property(SOURCE ${AGA_PISTORM}/arm/bm_xhci.c APPEND PROPERTY COMPILE_DEFINITIONS BM_USB_PAD)
+            endif()
+            if(NOT AGA_PI3 AND NOT AGA_PI5)
                 # v1.57: Atari joysticks on GPIO, Pi 4/400 only (PR #33)
                 target_compile_definitions(Emu68.elf PRIVATE BM_GPIO_JOY=1)
                 target_sources(Emu68.elf PRIVATE ${AGA_PISTORM}/arm/bm_gpio_joy.c)

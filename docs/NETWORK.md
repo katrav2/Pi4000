@@ -175,6 +175,6 @@ rings between the Pi and the Amiga hold 32 packets in and 16 out.
 - In a Shell: `ShowNetStatus` (or `GetNetStatus`) should show `uaenet` with
   address 10.0.2.15. `ping 10.0.2.2` tests the way to Pi4000, `ping 8.8.8.8`
   the way out, `ping aminet.net` the name server too.
-- Make an empty file `log.txt` in `amiga/sys`, start again, try – the log
+- Switch on F11 → System → Log, start again, try – `amiga/sys/log.txt`
   shows `[UAENET]` (the Amiga's side) and `[ANET]` (the router) lines. Please
   add it to an issue.

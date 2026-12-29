@@ -22,6 +22,7 @@
 #include <devicetree.h>
 #include "aga_glue.h"
 #include "bm_mouse.h"
+#include "bm_kbd.h"
 #ifdef AGA_PI5                                  /* Pi 500: two controllers in the RP1, pi500_xhci.h */
 #include "pi500.h"
 #ifndef DMA_BUS
@@ -327,6 +328,11 @@ static void evt_done(void)
 /* one endpoint we listen to */
 #ifdef BM_USB_PAD
 #include "bm_usb_pad.h"
+/* v1.96: the Pi 500 and Pi 5 have two USB controllers, each counts its slots
+   from 1. The two places for controllers are for both together: there a slot
+   carries the number of its USB controller. The Pi 4 has number 0 only. */
+static unsigned now_ctl;
+#define PAD_SLOT(slot) ((int)((unsigned)(slot) | now_ctl << 8))
 /* DMA is a bump allocator. Reuse a pad's buffers after Disable Slot. */
 static struct {
     uint8_t *buf, *query;
@@ -346,6 +352,7 @@ struct hidep {
     uint32_t xfer;                                                   /* v1.72: bytes asked for at once, mps or more */
     uint8_t last[8];
     struct bm_mouse m;                                               /* v1.35: m.ok = reports in the mouse's own format */
+    struct bm_kbd k;                                                 /* v1.97: k.ok = a keyboard without the boot protocol */
     uint8_t odd;                                                     /* boot reports although we asked for the other */
     uint8_t halted, out_halted;                                      /* v1.78: stopped by an error, see hid_service */
     uint32_t errs;                                                   /* ... that many in a row */
@@ -357,6 +364,7 @@ static int neps;
 volatile uint8_t bm_xhci_keyboards, bm_xhci_mice;
 
 static void hid_report(struct hidep *e, const uint8_t *d, uint32_t n);
+void frf_native_usb_keyboard_boot_report(const uint8_t report[8]);
 static void hid_queue(struct hidep *e)
 {
     uint64_t a = dma_addr(e->buf);
@@ -382,6 +390,16 @@ static void receiver_send(struct hidep *e, int query)
     ring_db(e->slot, e->out_dci);
 }
 #endif
+
+/* from the loop: the port was changed in the menu; v1.72: packets with a time to them */
+static void pads_service(void)
+{
+#ifdef BM_USB_PAD
+    if (frf_tinyusb_gamepad_count()) pad_route();
+    for (int i = 0; i < neps; i++)
+        if (eps[i].pad && eps[i].out_dci && eps[i].pad->talk.talk) receiver_send(&eps[i], 0);
+#endif
+}
 
 static void ua_event(uint32_t slot, uint32_t dci, uint32_t code, uint64_t trb);
 static void gwu_event(uint32_t slot, uint32_t dci, uint32_t code, uint32_t left);
@@ -438,7 +456,7 @@ static void evt_other(volatile uint32_t *e)
                 if (ep_stopped(code)) {
                     eps[i].halted = 1; hid_error(&eps[i]);
                     static const uint8_t none[8];
-                    if (eps[i].kind == 1) hid_report(&eps[i], none, 8);     /* its "key up" may be what got lost */
+                    if (eps[i].kind == 1 || eps[i].k.ok) frf_native_usb_keyboard_boot_report(none);     /* its "key up" may be what got lost */
                 } else hid_queue(&eps[i]);
 #ifdef BM_USB_PAD
                 if (eps[i].out_dci && (eps[i].pad->led_pending || eps[i].pad->talk.talk)) receiver_send(&eps[i], 0);
@@ -556,7 +574,7 @@ static int control_try(struct dev *d, uint8_t rt_, uint8_t req, uint16_t val, ui
 /* v1.72: a controller that is plugged in and cannot be used, for the menu */
 volatile uint32_t bm_pad_refused;
 static int refused_slot;
-static void pad_refuse(int slot, unsigned vid, unsigned pid) { refused_slot = slot; bm_pad_refused = (uint32_t)vid << 16 | pid; }
+static void pad_refuse(int slot, unsigned vid, unsigned pid) { refused_slot = PAD_SLOT(slot); bm_pad_refused = (uint32_t)vid << 16 | pid; }
 #endif
 
 static void port_reset(int p)
@@ -1129,7 +1147,7 @@ static void dev_remove(int slot)
     if (slot < 1 || slot > 16 || !devs[slot].used) return;
     devs[slot].used = 0;
 #ifdef BM_USB_PAD
-    if (refused_slot == slot) { refused_slot = 0; bm_pad_refused = 0; }
+    if (refused_slot == PAD_SLOT(slot)) { refused_slot = 0; bm_pad_refused = 0; }
 #endif
     if (msc.on && msc.slot == slot) msc_gone();
     if (gwu.on && gwu.slot == slot) gwu_gone();
@@ -1409,7 +1427,23 @@ static void setup_device(int rport, uint32_t route, int speed, int tt_slot, int 
                 if (!control_try(&d, 0x81, 6, 0x2200, (uint16_t)want[i].itf, (uint16_t)len, scratch)) continue;
             }
             int sure = e->kind != PAD_HID || padsure || pp_hid_is_pad(scratch, (unsigned)want[i].rlen);
-            e->pad = pad_probe(d.slot, e->kind, want[i].mps, scratch, want[i].rlen);
+            /* v1.97: a keyboard without the boot protocol (Arduino). With a
+               controller under other report IDs both work, but only on such
+               boards (device class EF): of a controller that has keys as well
+               they stay unused, as before */
+            if (e->kind == PAD_HID && !padsure && bm_kbd_parse(&e->k, scratch, (uint32_t)want[i].rlen) && e->k.need > e->mps) e->k.ok = 0;
+            if (e->k.ok && !sure) {
+keys_only:
+                e->kind = 1;
+                bm_mouse_parse(&e->m, scratch, (uint32_t)want[i].rlen);      /* its own mouse, if it has one */
+                if (e->m.need > e->mps) e->m.ok = 0;
+                e->buf = dma_alloc(64, 64);
+                ring_init(&e->r, 16, 1);
+                goto endpoint;
+            }
+            if (e->k.ok && (dclass != 0xef || !e->k.id)) e->k.ok = 0;
+            e->pad = pad_probe(PAD_SLOT(d.slot), e->kind, want[i].mps, scratch, want[i].rlen);
+            if (!e->pad && e->k.ok) goto keys_only;
             if (!e->pad) { LOG("[XHCI] port %d: controller %04x:%04x not used (report layout, or both places taken)\n", rport, vid, pid);
                 if (sure && !bm_pad_refused) pad_refuse(d.slot, vid, pid);
                 continue; }
@@ -1449,6 +1483,9 @@ static void setup_device(int rport, uint32_t route, int speed, int tt_slot, int 
             e->buf = dma_alloc(64, 64);
             ring_init(&e->r, 16, 1);
         }
+#ifdef BM_USB_PAD
+endpoint:
+#endif
         addf |= 1u << e->dci;
         if ((uint32_t)e->dci > maxdci) maxdci = (uint32_t)e->dci;
         /* interval: 2^n x 125 us */
@@ -1462,8 +1499,8 @@ static void setup_device(int rport, uint32_t route, int speed, int tt_slot, int 
         put(&ec[2], (uint32_t)q); put(&ec[3], (uint32_t)(q >> 32));
         put(&ec[4], e->mps | (e->mps << 16));                        /* average TRB length, max ESIT payload */
         /* boot protocol, and a keyboard reports only on change */
-        if (e->kind < 3) control(&d, 0x21, 0x0B, 0, (uint16_t)want[i].itf, 0, 0);
-        if (e->kind == 1) control(&d, 0x21, 0x0A, 0, (uint16_t)want[i].itf, 0, 0);
+        if (e->kind < 3 && !e->k.ok) control(&d, 0x21, 0x0B, 0, (uint16_t)want[i].itf, 0, 0);
+        if (e->kind == 1 && !e->k.ok) control(&d, 0x21, 0x0A, 0, (uint16_t)want[i].itf, 0, 0);
         neps++;
     }
     if (neps == first) return;
@@ -1487,7 +1524,9 @@ static void setup_device(int rport, uint32_t route, int speed, int tt_slot, int 
     for (int i = first; i < neps; i++) {
         struct hidep *e = &eps[i];
         int len = mouse_len[i];
-        e->m.ok = 0; e->odd = 0;
+        e->odd = 0;
+        if (e->k.ok) continue;
+        e->m.ok = 0;
         if (e->kind != 2 || len < 12 || len > 512) continue;
         c = control(&d, 0x81, 6, 0x2200, (uint16_t)mouse_itf[i], (uint16_t)len, scratch);
         struct bm_mouse m;
@@ -1496,7 +1535,7 @@ static void setup_device(int rport, uint32_t route, int speed, int tt_slot, int 
         LOG("[XHCI] mouse: descriptor %d bytes (%d), wheel %s\n", len, c, e->m.ok ? "on" : "off - boot protocol");
     }
     for (int i = first; i < neps; i++) {
-        LOG("[XHCI] %s on slot %d endpoint %d\n", eps[i].kind == 1 ? "keyboard" : eps[i].kind == 2 ? "mouse" : "gamepad", d.slot, eps[i].dci / 2);
+        LOG("[XHCI] %s on slot %d endpoint %d\n", eps[i].kind == 1 ? eps[i].k.ok ? "keyboard (own report format)" : "keyboard" : eps[i].kind == 2 ? "mouse" : "gamepad", d.slot, eps[i].dci / 2);
         hid_queue(&eps[i]);
 #ifdef BM_USB_PAD
         if (eps[i].pad) {
@@ -1549,6 +1588,19 @@ extern void aga_virtual_mouse_update(int dx, int dy, unsigned buttons);
 extern int frf_vcia_wheel_pair(uint8_t code);
 static void hid_report(struct hidep *e, const uint8_t *d, uint32_t n)
 {
+    if (e->k.ok) {                                                   /* v1.97 */
+        uint8_t r[8]; int o[4];
+        if (bm_kbd_read(&e->k, d, n, r)) { frf_native_usb_keyboard_boot_report(r); return; }
+        if (e->kind == 1) {
+            if (!bm_mouse_read(&e->m, d, n, o)) return;
+            aga_virtual_mouse_update(o[1], o[2], (unsigned)o[0]);
+            frf_usb_mouse_seen = 1; frf_usb_mouse_buttons = (uint8_t)o[0];
+            int w = o[3] < 0 ? -o[3] : o[3];
+            if (w > 8) w = 8;
+            while (w-- > 0 && frf_vcia_wheel_pair(bm_wheel_key(o[3]))) ;
+            return;
+        }
+    }
 #ifdef BM_USB_PAD
     if (e->pad) { pad_report(e->pad, d, n); return; }
 #endif
@@ -1790,11 +1842,7 @@ void bm_xhci_main(void)
         ua_service();                                                /* v1.22: the USB sound device */
         gwu_service();                                               /* the real floppy drive */
         msc_service();                                               /* v1.57: the stick's sectors for core 2 */
-#ifdef BM_USB_PAD
-        if (frf_tinyusb_gamepad_count()) pad_route();
-        for (int i = 0; i < neps; i++)                               /* v1.72: packets with a time to them */
-            if (eps[i].pad && eps[i].out_dci && eps[i].pad->talk.talk) receiver_send(&eps[i], 0);
-#endif
+        pads_service();
         if (bm_xhci_take_reboot()) bm_pi_reboot();
         if (now() > rescan) {                                        /* a device plugged in or out */
             rescan = now() + hz() * 2;

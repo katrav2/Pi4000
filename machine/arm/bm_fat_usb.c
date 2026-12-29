@@ -14,6 +14,7 @@
 #define bm_fat_is_exfat     ufat_is_exfat
 #define bm_fat_find         ufat_find
 #define bm_fat_list         ufat_list
+#define bm_fat_list_all     ufat_list_all
 #define bm_fat_list_dir     ufat_list_dir
 #define bm_fat_read         ufat_read
 #define bm_fat_rewrite      ufat_rewrite

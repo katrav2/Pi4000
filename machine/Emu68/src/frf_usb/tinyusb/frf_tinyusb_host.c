@@ -12,6 +12,7 @@
 #include "tusb.h"
 #include "../frf_usb_mass.h"
 #include "../frf_pi4_mouse_bridge.h"
+#include "bm_kbd.h"
 #include "../frf_r22_input_diag.h"
 #include "frf_r23_keyboard_guard.h"
 
@@ -434,6 +435,32 @@ void tuh_umount_cb(uint8_t daddr)
     frf_post_native_usb_device_event(daddr,0u,0u,0u);
     kprintf("[FRF-TINYUSB] device removed address=%u\\n",daddr);
 }
+/* Pi4000 v1.97: keyboards without the boot protocol (Arduino), as on the
+   other models (bm_xhci.c): their own report format, bm_kbd.h */
+static struct { struct bm_kbd k; uint8_t addr,idx; } own_kbd[2];
+static struct bm_kbd *own_kbd_of(uint8_t addr,uint8_t idx)
+{
+    for(unsigned i=0;i<2u;i++)
+        if(own_kbd[i].k.ok && own_kbd[i].addr==addr && own_kbd[i].idx==idx)return &own_kbd[i].k;
+    return 0;
+}
+static void own_kbd_mount(uint8_t addr,uint8_t idx,const uint8_t *descriptor,uint16_t len,int pad)
+{
+    struct bm_kbd k;
+    tusb_desc_device_t dev;
+    if(!descriptor || !bm_kbd_parse(&k,descriptor,len))return;
+    /* a keyboard of the shop with a second interface for more keys: the first is enough */
+    for(uint8_t i=0;i<tuh_hid_itf_get_count(addr);i++)
+        if(tuh_hid_interface_protocol(addr,i)!=HID_ITF_PROTOCOL_NONE)return;
+    /* together with a controller only on such boards (device class EF) */
+    if(pad && (!k.id || !tuh_descriptor_get_device_local(addr,&dev) || dev.bDeviceClass!=0xefu))return;
+    for(unsigned i=0;i<2u;i++)if(!own_kbd[i].k.ok) {
+        own_kbd[i].k=k;own_kbd[i].addr=addr;own_kbd[i].idx=idx;
+        frf_usb_hid_keyboard++;
+        kprintf("[FRF-TINYUSB] keyboard with its own report format addr=%u itf=%u id=%u\n",addr,idx,k.id);
+        return;
+    }
+}
 void tuh_hid_mount_cb(uint8_t addr,uint8_t idx,
                        const uint8_t *descriptor,uint16_t descriptor_len)
 {
@@ -493,6 +520,10 @@ void tuh_hid_mount_cb(uint8_t addr,uint8_t idx,
         ((uint32_t)pad_vid<<16)|pad_pid,
         0x03000000u|((uint32_t)protocol<<8)|idx,2u);
     frf_usb_hid_interfaces++;
+    if(protocol==HID_ITF_PROTOCOL_NONE) {
+        extern int frf_tinyusb_pad_has(uint8_t,uint8_t);
+        own_kbd_mount(addr,idx,descriptor,descriptor_len,frf_tinyusb_pad_has(addr,idx));
+    }
     if(protocol==HID_ITF_PROTOCOL_KEYBOARD) {
         uint16_t v=0,p=0;
         (void)tuh_vid_pid_get(addr,&v,&p);
@@ -533,6 +564,10 @@ void tuh_hid_get_report_complete_cb(uint8_t a,uint8_t idx,uint8_t id,uint8_t typ
 void tuh_hid_umount_cb(uint8_t addr,uint8_t idx)
 {
     frf_hid_watch_unmount(addr,idx);
+    {
+        struct bm_kbd *k=own_kbd_of(addr,idx);
+        if(k) { k->ok=0; frf_native_usb_keyboard_force_release(); }
+    }
     struct frf_mouse_bridge *m=mouse_state(addr,idx);
     if(m)*m=(struct frf_mouse_bridge){0};
     if(frf_r23_keyboard_last_mount==(((uint32_t)addr<<16)|idx)) {
@@ -546,6 +581,16 @@ void tuh_hid_report_received_cb(uint8_t addr,uint8_t idx,
                                 const uint8_t *data,uint16_t len)
 {
     const uint8_t protocol=tuh_hid_interface_protocol(addr,idx);
+    {
+        const struct bm_kbd *k=own_kbd_of(addr,idx);
+        uint8_t boot[8];
+        if(k && data && bm_kbd_read(k,data,len,boot)) {
+            frf_native_usb_keyboard_boot_report(boot);
+            ++frf_usb_reports;
+            (void)tuh_hid_receive_report(addr,idx);
+            return;
+        }
+    }
     extern int frf_tinyusb_pad_has(uint8_t,uint8_t);
     if(protocol!=HID_ITF_PROTOCOL_KEYBOARD && !frf_tinyusb_pad_has(addr,idx)) {
         uint16_t v=0,p=0;

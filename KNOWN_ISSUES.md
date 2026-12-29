@@ -21,9 +21,9 @@
   changed and deleted; a mounted HDF and an inserted floppy are locked. An
   interrupted upload leaves an incomplete file. Not much tested yet.
 - **Raspberry Pi 5 (since v1.92): beta, experimental**, and only the newer board
-  ("Rev 1.1", chip BCM2712 D0); the older one ("Rev 1.0") is not supported. Not
-  tested on a real board yet. As on the Pi 500 there is one
-  Bluetooth controller at a time (since v1.93), no support for USB controllers, no CRT effects and nothing on the GPIO pins. The
+  ("Rev 1.1", chip BCM2712 D0); the older one ("Rev 1.0") is not supported. One
+  report of a real board so far (v1.94): it runs. As on the Pi 500 there is one
+  Bluetooth controller at a time (since v1.93), USB controllers only since v1.96 and not confirmed on a real Pi 500 or Pi 5 yet, no CRT effects and nothing on the GPIO pins. The
   fan knows only on and off ([details](README.md#raspberry-pi-5-beta)).
 - **Bluetooth on the Raspberry Pi 500: one controller at a time, no second one.**
   While one is connected, a second one is refused and the menu says "only one

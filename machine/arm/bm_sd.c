@@ -19,16 +19,37 @@ static int      s_shared;       /* see bm_sd_set_shared() */
 static int      s_hc;           /* 1 = SDHC/SDXC (block addressing) */
 static uint32_t s_rca;
 static uint32_t s_cid[4];                   /* which card it is */
-#define SD_BUSY_US 5000000u                 /* v1.88: a card may be busy with itself for longer than the second it had (Linux: 10 s) */
+/* v1.97 (issue #62): how long a card may be busy with itself. After many small
+   writes some take their time, longer than the five seconds they had here: then
+   they were reset in the middle of it and did not come back. As long as the
+   card answers "busy" it is waited for; a minute, then something is wrong. At
+   the start (not ready yet) five seconds, the Amiga shall come up. */
+#define SD_BUSY_US (s_ready ? 60000000u : 5000000u)
+volatile uint32_t bm_sd_busy;               /* seconds the card has been busy, for the message on the screen (bm_trouble.h) */
+static int      s_state = -1;               /* the card's last answer: 4 ready, 5 sends, 6 receives, 7 writes; -1 none */
+static void busy_note(uint64_t us)
+{
+    extern volatile uint32_t bm_core2_beat __attribute__((weak));
+    if (us < 1000000u) return;
+    if (&bm_core2_beat) bm_core2_beat++;    /* waiting is not hanging */
+    bm_sd_busy = (uint32_t)(us / 1000000u);
+}
+static void busy_over(uint64_t us, int ok)
+{
+    if (us >= 1000000u) kprintf("[BM-SD] the card was busy for %u ms (state %d)%s\n", (uint32_t)(us / 1000u), s_state, ok ? "" : " - given up");
+    bm_sd_busy = 0;
+}
 static uint32_t s_sectors;                  /* the card's size (CSD), 0 = unknown */
 uint32_t bm_sd_sectors(void) { return s_sectors; }
 
 #ifdef AGA_PI3
 /* ---- Pi 3: SDHOST ------------------------------------------------------- */
 #define PERI        0xf2000000ul            /* Emu68 mapping of 0x3f000000 */
+#ifndef SDHOST                              /* the test in QEMU has its own */
 #define SDHOST      (PERI + 0x202000ul)
-#define PM_BASE     (0xf2000000ul + 0x100000ul)
 #define GPIO_BASE   (PERI + 0x200000ul)   /* same offset on Pi 3 and Pi 4 */
+#endif
+#define PM_BASE     (0xf2000000ul + 0x100000ul)
 
 #define SDCMD   0x00
 #define SDARG   0x04
@@ -203,14 +224,23 @@ static int wait_tran(void)
 {
     uint64_t t0 = now_us();
     uint64_t heard = t0;
+    uint32_t stops = 0;
+    s_state = -1;
     for (;;) {
         uint32_t st;
         if (card_status(&st) == 0) {
-            if (((st >> 9) & 0xf) == 4 && (st & (1u << 8))) return 0;
             heard = now_us();
+            s_state = (int)((st >> 9) & 0xf);
+            if (s_state == 4 && (st & (1u << 8))) { busy_over(heard - t0, 1); return 0; }
+            /* still in the middle of a transfer that is over here: told to stop, once a second */
+            if ((s_state == 5 || s_state == 6) && heard - t0 > (stops + 1) * 1000000ull) { stops++; cmd(12, 0, 0, 0); }
         }
-        if (now_us() - t0 > SD_BUSY_US || now_us() - heard > 1000000) return -1;    /* busy for too long, or silent */
-        delay_us(50);
+        uint64_t us = now_us() - t0;
+        int lost = s_state >= 0 && s_state < 4;                                    /* not selected any more: no use waiting */
+        if (us > SD_BUSY_US || now_us() - heard > 1000000 || (lost && us > 1000000)) { busy_over(us, 0); return -1; }
+        busy_note(us);
+        us /= 8;                                                                   /* asked less often the longer it takes, as Linux does */
+        delay_us(us < 50 ? 50 : us > 10000 ? 10000 : (uint32_t)us);
     }
 }
 
@@ -226,19 +256,8 @@ static int wait_fsm_idle(int is_read)
     }
 }
 
-static int sd_init(void)
+static void ctl_reset(void)
 {
-    s_ready = 0;
-    if (!PERI) return -1;
-
-    if (!s_core_hz) {
-        extern uint32_t get_clock_rate(uint32_t clock_id);
-        s_core_hz = get_clock_rate(4);          /* CORE clock */
-        if (s_core_hz < 100000000u || s_core_hz > 600000000u) s_core_hz = 250000000u;
-    }
-
-    route_pins();
-
     /* controller reset (Linux bcm2835_reset_internal) */
     wr(SDVDD, 0);
     wr(SDCMD, 0);
@@ -256,6 +275,25 @@ static int sd_init(void)
     delay_us(20000);
     wr(SDVDD, 1);
     delay_us(20000);
+    for (int i = 0; i < 64 && EDM_FILL(rd(SDEDM)); i++) (void)data_in();   /* v1.95: nothing left of an old transfer */
+}
+
+static int s_cmd23;                 /* 0 not tried on this card yet, 1 it knows it, -1 it does not */
+static int sd_init(void)
+{
+    s_ready = 0;
+    s_cmd23 = 0;
+    if (!PERI) return -1;
+
+    if (!s_core_hz) {
+        extern uint32_t get_clock_rate(uint32_t clock_id);
+        s_core_hz = get_clock_rate(4);          /* CORE clock */
+        if (s_core_hz < 100000000u || s_core_hz > 600000000u) s_core_hz = 250000000u;
+    }
+
+    route_pins();
+
+    ctl_reset();
     s_hcfg = HCFG_SLOW_CARD | HCFG_WIDE_INT;
     wr(SDHCFG, s_hcfg);
     set_clock(400000);
@@ -355,28 +393,131 @@ static void unhook(void)
 {
     uint32_t e = rd(SDEDM), f = EDM_FSM(e);
     if (f == FSM_READWAIT || f == FSM_WRITESTART1) wr(SDEDM, e | EDM_FORCE_DATA);
+    /* v1.95: and nothing of it may stay in the FIFO: it would come in front of
+       the next transfer's data, without any error */
+    for (int i = 0; i < 1024 && EDM_FILL(rd(SDEDM)); i++) (void)data_in();
     wr(SDHSTS, 0x7f8);
+}
+
+/* ---- several blocks in one command (v1.95, issue #62) -----------------------
+   Until v1.94 every 512-byte block was a command of its own here, up to a
+   thousand writes a second: slow, and hard work for a card, which writes much
+   larger pages inside. As Linux's bcm2835-sdhost does: reading, the number of
+   blocks first (CMD23), then CMD18, and no stop command; a card that does not
+   know CMD23 is stopped with CMD12. Writing (v1.97), always CMD25 and CMD12:
+   Linux does not use CMD23 for writing with this controller. When it goes wrong the same blocks go one
+   by one as before, after three failures in a row for good. */
+#define MULTI_MAX 128u              /* blocks per command (64 KB) */
+static int s_multi_off;             /* 1 = this card or controller will not: one block per command */
+static int s_multi_fails;
+
+static int xfer_multi(uint32_t lba, uint32_t count, uint8_t *buf, int is_read)
+{
+    uint32_t addr = s_hc ? lba : lba * 512u;
+    int counted = 0;
+    if (is_read && s_cmd23 >= 0) {
+        int rc = cmd(23, count, 0, 0);
+        if (!rc && !(rd(SDRSP0) & (1u << 22))) { s_cmd23 = 1; counted = 1; }      /* bit 22: illegal command */
+        else if (s_cmd23) return -10;                                            /* it knew it before: trouble */
+        else {
+            s_cmd23 = -1;
+            unhook();
+            kprintf("[BM-SD] the card does not take a block count (CMD23): stopped with CMD12\n");
+            if (wait_tran()) return -11;
+        }
+    }
+    wr(SDHBCT, 512);
+    wr(SDHBLC, count);
+    if (cmd(is_read ? 18 : 25, addr, is_read ? CMD_READ : CMD_WRITE, 0)) return -1;
+    uint32_t tmp[128];
+    for (uint32_t b = 0; b < count; b++) {
+        uint8_t *d = buf + b * 512u;
+        int aligned = ((uintptr_t)d & 3) == 0;
+#ifdef BM_SD_TEST_BREAK
+        if (b == BM_SD_TEST_BREAK) return -99;        /* the host test breaks a transfer off here */
+#endif
+        if (!aligned && !is_read) memcpy(tmp, d, 512);
+        uint32_t *p = aligned ? (uint32_t *)(void *)d : tmp;
+        uint32_t left = 128;
+        uint64_t t0 = now_us();
+        while (left) {
+            uint32_t e = rd(SDEDM);
+            uint32_t n = is_read ? EDM_FILL(e) : 16u - EDM_FILL(e);
+            if (!n) {
+                uint32_t h = rd(SDHSTS);
+                if (h & HSTS_ERR_MASK) { wr(SDHSTS, h); return -2; }
+                if (now_us() - t0 > 1000000) return -3;      /* the controller gives up on a busy card after 0.5 s */
+                continue;
+            }
+            if (n > left) n = left;
+            left -= n;
+            while (n--) {
+                if (is_read) *p++ = data_in();
+                else         data_out(*p++);
+            }
+        }
+        __asm__ volatile("dsb sy" ::: "memory");
+        uint32_t h = rd(SDHSTS);
+        if (h & HSTS_ERR_MASK) { wr(SDHSTS, h); return -4; }
+        if (!aligned && is_read) memcpy(d, tmp, 512);
+    }
+    if (wait_fsm_idle(is_read)) return -5;                   /* the last block is out, its checksum answered */
+    uint32_t h = rd(SDHSTS);
+    if (h & HSTS_ERR_MASK) { wr(SDHSTS, h); return -6; }
+    if (!counted && cmd(12, 0, 0, 0)) return -7;
+    if ((!is_read || !counted) && wait_tran()) return -8;    /* written, or stopped: until the card is ready again */
+    return 0;
+}
+
+/* after a transfer that went wrong: the controller from scratch, with nothing
+   left of the transfer, the card told to stop (an error here only means it had
+   stopped already), back to "tran" */
+static int multi_recover(void)
+{
+    ctl_reset();
+    wr(SDHCFG, s_hcfg);
+    set_clock(25000000);
+    unhook();
+    cmd(12, 0, 0, 0);
+    unhook();
+    return wait_tran();
 }
 
 static int xfer(uint32_t lba, uint32_t count, uint8_t *buf, int is_read)
 {
     if (!s_ready) return -1;
     uint32_t tmp[128];
-    for (uint32_t i = 0; i < count; i++) {
-        uint8_t *b = buf + i * 512u;
-        int aligned = ((uintptr_t)b & 3) == 0;
-        if (!aligned && !is_read) memcpy(tmp, b, 512);
-        int rc = -1;
-        for (int tries = 0; tries < 3 && rc; tries++) {
-            rc = xfer_block(lba + i, aligned ? b : (uint8_t *)tmp, is_read);
-            if (rc) unhook();
-            if (rc && !s_shared && wait_tran()) break;       /* it does not answer: no use asking twice more */
+    uint32_t i = 0;
+    while (i < count) {
+        uint32_t m = count - i;
+        if (m > MULTI_MAX) m = MULTI_MAX;
+        if (m > 1 && !s_multi_off && !s_shared) {
+            int rc = xfer_multi(lba + i, m, buf + i * 512u, is_read);
+            if (!rc) { s_multi_fails = 0; i += m; continue; }
+            int away = multi_recover();
+            /* the same blocks again, one by one (writing them twice does no harm) */
+            if (++s_multi_fails >= 3) s_multi_off = 1;
+            kprintf("[BM-SD] %s of %u blocks at LBA %u in one command failed (%d)%s\n", is_read ? "read" : "write",
+                    m, lba + i, rc, s_multi_off ? " - from now on one block per command" : " - one by one");
+            if (away) return rc;                             /* it had its time: started again (bm_sd_again.h) */
         }
-        if (rc) {
-            kprintf("[BM-SD] %s LBA %u failed (%d)\n", is_read ? "read" : "write", lba + i, rc);
-            return rc;
+        for (uint32_t k = 0; k < m; k++, i++) {
+            uint8_t *b = buf + i * 512u;
+            int aligned = ((uintptr_t)b & 3) == 0;
+            if (!aligned && !is_read) memcpy(tmp, b, 512);
+            int rc = -1;
+            for (int tries = 0; tries < 3 && rc; tries++) {
+                rc = xfer_block(lba + i, aligned ? b : (uint8_t *)tmp, is_read);
+                if (rc) unhook();
+                if (rc == -6) break;                             /* waited for already, for long enough */
+                if (rc && !s_shared && wait_tran()) break;       /* it does not answer: no use asking twice more */
+            }
+            if (rc) {
+                kprintf("[BM-SD] %s LBA %u failed (%d)\n", is_read ? "read" : "write", lba + i, rc);
+                return rc;
+            }
+            if (!aligned && is_read) memcpy(b, tmp, 512);
         }
-        if (!aligned && is_read) memcpy(b, tmp, 512);
     }
     return 0;
 }
@@ -412,23 +553,32 @@ static void sd_count(int w, uint32_t count, uint64_t t0)
     bm_sd_st[w][2] += fq ? (uint32_t)((t1 - t0) * 1000000u / fq) : 0;
 }
 
-/* v1.62: small consecutive accesses in one command (bm_sd_cache.h). Not on the
-   Pi 3, whose controller here takes one block per command anyway. */
+/* v1.62: small consecutive accesses in one command (bm_sd_cache.h); v1.95: on
+   the Pi 3 too, now that it takes several blocks per command */
 #include "bm_sd_again.h"
 static int sdc_raw(uint32_t lba, uint32_t n, uint8_t *buf, int is_read)
 {
     uint64_t t0;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+#ifndef AGA_PI3
+    s_away = 0;
+#endif
     int rc = sda_xfer(lba, n, buf, is_read);
+#ifndef AGA_PI3
+    {   uint64_t fq;                    /* what WLAN took meanwhile is not the card's */
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(fq));
+        t0 += s_away * fq / 1000000u;
+    }
+#endif
     sd_count(!is_read, n, t0);
+    {   /* v1.95: a long job (making the data partition, a new hard disk) is not a hang */
+        extern volatile uint32_t bm_core2_beat __attribute__((weak));
+        if (!rc && &bm_core2_beat) bm_core2_beat++;
+    }
     return rc;
 }
 #include "bm_sd_cache.h"
-#ifdef AGA_PI3
-#define SDC_ON 0
-#else
 #define SDC_ON (!s_multi_off)
-#endif
 
 int bm_sd_init(void)
 {

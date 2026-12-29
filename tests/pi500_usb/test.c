@@ -64,6 +64,14 @@ volatile int bm_rctrl_ramiga;
 void frf_vcia_osd_hotkey(void) { kprintf("MENU\n"); }
 void bm_pi_reboot(void) { kprintf("REBOOT\n"); for (;;) ; }
 
+int memcmp(const void *a, const void *b, size_t n) { const uint8_t *p = a, *q = b; for (; n--; p++, q++) if (*p != *q) return *p - *q; return 0; }
+volatile int bm_pad_port1, bm_gpio_joy_mode;
+uint32_t bm_pad_setup(uint32_t k, int kind, int f, uint32_t raw, uint16_t *j) { (void)k; (void)kind; (void)f; (void)j; return raw; }
+uint32_t bm_pad_map(uint32_t raw, int f, int *u, int *a) { (void)f; *u = *a = 0; return raw; }
+void aga_virtual_joy_set(int p, uint16_t j, int f) { kprintf("JOY %d %04x %d\n", p, j, f); }
+void aga_virtual_pad_auto(int p, int a) { (void)p; (void)a; }
+void aga_virtual_pad_buttons(int p, uint32_t b) { (void)p; (void)b; }
+
 #define AGA_PI5 1
 #define PI500_XHCI_BOARD 1
 #define DMA_BUS 0

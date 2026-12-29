@@ -14,6 +14,9 @@ static uint64_t ticks;
 static void ring_bell(uint32_t slot, uint32_t target);
 #define printf log_
 static void log_(const char *f, ...);
+#ifdef AGA_PI5                                                       /* v1.96: the Pi 500's side, two controllers (run.sh) */
+static int board_up(void) { return 0; } static uintptr_t controller_at(unsigned n) { (void)n; return 0; } static int controller_up(uintptr_t b) { (void)b; return 0; }
+#endif
 #include "bm_xhci_host.c"
 #undef printf
 
@@ -162,8 +165,7 @@ static void turn(void)                                               /* the main
 {
     volatile uint32_t *e;
     while ((e = evt_next())) { evt_other(e); evt_done(); }
-    if (frf_tinyusb_gamepad_count()) pad_route();
-    for (int i = 0; i < neps; i++) if (eps[i].pad && eps[i].out_dci && eps[i].pad->talk.talk) receiver_send(&eps[i], 0);
+    pads_service();
     while ((e = evt_next())) { evt_other(e); evt_done(); }
 }
 #define SEND(dci, ...) do { uint8_t b_[] = { __VA_ARGS__ }; send_ep(last_slot(), dci, b_, sizeof b_); turn(); } while (0)
@@ -182,6 +184,65 @@ static void sw_out(struct mdev *m, const uint8_t *d, unsigned n)
     (void)m; (void)n;
     if (d[0] == 0x80 && d[1] != 4) { uint8_t r[64] = { 0x81, d[1] }; send_ep(last_slot(), 3, r, 64); }
 }
+
+#ifdef AGA_PI5
+/* The made-up controller's own state, once for each of the two */
+#define HW(X) X(ccmd) X(cep) X(evq) X(evi) X(evc) X(want_in) X(cur_slot) X(busy_slots) X(halted) X(dev)
+static struct {
+#define X(v) __typeof__(v) v;
+    HW(X)
+#undef X
+} hw[2];
+static void use(unsigned n)
+{
+    static unsigned at;
+    if (n != at) {
+#define X(v) memcpy(&hw[at].v, &v, sizeof v); memcpy(&v, &hw[n].v, sizeof v);
+        HW(X)
+#undef X
+        at = n;
+    }
+    use_controller(n);
+}
+static void second_up(uintptr_t mem)                                 /* the second controller, as main() does the first */
+{
+    use(1);
+    csz = 32; rt = op = mem; db = 0;
+    dcbaa = dma_alloc(17 * 8, 64);
+    ring_init(&cmd, 64, 1); ccmd.t = cmd.t; ccmd.i = 0; ccmd.cyc = 1;
+    ring_init(&evt, 256, 0); evq = (struct trb *)evt.t; evi = 0; evc = 1;
+    use(0);
+}
+#define X20(b2, b3) 0, 20, b2, b3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+/* Two controllers of the same make, one on each USB controller: both are slot 1 there */
+static void two(struct mdev *x, struct mdev *kbd, struct mdev *bad)
+{
+    use(0); plug(x, 1); assert(last_slot() == 1 && frf_tinyusb_gamepad_count() == 1);
+    use(1); plug(x, 1); assert(last_slot() == 1 && !bm_pad_refused && frf_tinyusb_gamepad_count() == 2);
+    assert(pads[0].slot == 1 && pads[1].slot == 0x101);
+    use(0); SEND(3, X20(1, 0x10)); assert(joy[1] == 0x100 && fire[1] && !joy[0] && !fire[0]);      /* the first: port 2 */
+    use(1); SEND(3, X20(8, 0)); assert(joy[0] == 3 && !fire[0] && joy[1] == 0x100 && fire[1]);      /* the second: port 1 */
+    /* the first goes: the second stays, and its place is free again for the next */
+    use(0); dev_remove(1); assert(frf_tinyusb_gamepad_count() == 1 && !joy[1] && !fire[1] && joy[0] == 3);
+    use(1); SEND(3, X20(0, 0x20)); assert(!joy[0] && neps == 1);
+    use(0); plug(x, 1); assert(frf_tinyusb_gamepad_count() == 2 && pads[0].slot == 1); SEND(3, X20(0, 0x10)); assert(fire[1]);
+    /* a third finds both places taken, and says so only as long as it is plugged in; a keyboard with its slot number elsewhere changes nothing */
+    use(1); plug(x, 1); assert(last_slot() == 2 && bm_pad_refused == 0x045e028eu && frf_tinyusb_gamepad_count() == 2);
+    use(0); plug(kbd, 1); assert(last_slot() == 2); dev_remove(2); assert(bm_pad_refused);
+    use(1); dev_remove(2); assert(!bm_pad_refused && frf_tinyusb_gamepad_count() == 2);
+    dev_remove(1); use(0); dev_remove(1); assert(!frf_tinyusb_gamepad_count() && !neps && !pads[0].slot && !pads[1].slot);
+    /* plugged from one side to the other, again and again: the memory for it is used again */
+    uintptr_t used = 0;
+    for (int i = 0; i < 40; i++) {
+        use(i & 1); plug(x, 1); assert(frf_tinyusb_gamepad_count() == 1); SEND(3, X20(0, 0x10)); assert(fire[1]); unplug();
+        if (i == 3) used = dma_next;
+    }
+    assert(used == dma_next);
+    use(1); plug(bad, 1); assert(bm_pad_refused); unplug();
+    use(0);
+    puts("two USB controllers (Pi 500, Pi 5): ok");
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -308,6 +369,44 @@ int main(int argc, char **argv)
     struct mdev u = { jd, uc, sizeof uc, uh, sizeof uh, 0, 0, 0 };
     plug(&u, 1); assert(!bm_pad_refused); unplug();
 
+    /* v1.97: an Arduino Leonardo as keyboard (an adapter for an Amiga keyboard): a serial port and one HID interface
+       without the boot protocol; mouse under report ID 1, keys under 2, as the Arduino libraries Mouse and Keyboard have them */
+#define AMOUSE 5, 1, 9, 2, 0xa1, 1, 9, 1, 0xa1, 0, 0x85, 1, 5, 9, 0x19, 1, 0x29, 3, 0x15, 0, 0x25, 1, 0x95, 3, 0x75, 1, 0x81, 2, 0x95, 1, 0x75, 5, 0x81, 3, \
+               5, 1, 9, 0x30, 9, 0x31, 9, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 8, 0x95, 3, 0x81, 6, 0xc0, 0xc0
+#define AKEYS  5, 1, 9, 6, 0xa1, 1, 0x85, 2, 5, 7, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, 0x95, 1, 0x75, 8, 0x81, 3, \
+               0x95, 6, 0x75, 8, 0x15, 0, 0x25, 0x73, 5, 7, 0x19, 0, 0x29, 0x73, 0x81, 0, 0xc0
+#define ASTICK 5, 1, 9, 4, 0xa1, 1, 0x85, 3, 5, 9, 0x19, 1, 0x29, 8, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, 5, 1, 9, 0x30, 9, 0x31, 0x15, 0, 0x26, 0xff, 0, 0x75, 8, 0x95, 2, 0x81, 2, 0xc0
+#define ACFG(n) CH(100, 3), 8, 11, 0, 2, 2, 2, 1, 0, ITF(0, 1, 2, 2, 0), 5, 0x24, 0, 0x10, 1, 5, 0x24, 1, 1, 1, 4, 0x24, 2, 6, 5, 0x24, 6, 0, 1, EP(0x81, 16, 64), \
+                ITF(1, 2, 10, 0, 0), 7, 5, 2, 2, 64, 0, 0, 7, 5, 0x83, 2, 64, 0, 0, ITF(2, 1, 3, 0, 0), HD(n), EP(0x84, 64, 1)
+    {
+        static const uint8_t ad_[] = DD(0xef, 0x2341, 0x8036, 1, 2, 3), nd[] = DD(0, 0x1234, 0x5678, 1, 2, 3);
+        static const uint8_t ah[] = { AMOUSE, AKEYS }, as_[] = { AKEYS, ASTICK };
+        static const uint8_t ac[] = { ACFG(sizeof ah) }, asc[] = { ACFG(sizeof as_) };
+        struct mdev a = { ad_, ac, sizeof ac, ah, sizeof ah, 0, 0, 0 };
+        keys = mice = 0; memset(&native_keyboard, 0, sizeof native_keyboard);
+        plug(&a, 1); assert(!strstr(heard, "proto") && !bm_pad_refused && !frf_tinyusb_gamepad_count() && neps == 1 && eps[0].kind == 1 && eps[0].k.id == 2);
+        SEND(9, 2, 0, 0, 4, 0, 0, 0, 0, 0); assert(keys == 1);                                      /* A */
+        SEND(9, 2, 2, 0, 4, 5, 0, 0, 0, 0); assert(keys == 3);                                      /* and Shift, B */
+        SEND(9, 1, 1, 5, 0xfb, 0); assert(keys == 3 && mice == 1 && mouse_b == 1);                  /* the mouse: no key goes up */
+        SEND(9, 2, 0, 0, 0, 0, 0, 0, 0, 0); assert(keys == 6);
+        SEND(9, 2, 0, 0); SEND(9, 7, 0, 0, 9, 9, 9, 9, 9, 9); assert(keys == 6 && mice == 1);       /* too short, unknown: nothing */
+        unplug();
+        /* with a joystick under ID 3: both work */
+        struct mdev b2 = { ad_, asc, sizeof asc, as_, sizeof as_, 0, 0, 0 };
+        plug(&b2, 1); assert(frf_tinyusb_gamepad_count() == 1);
+        SEND(9, 2, 0, 0, 4, 0, 0, 0, 0, 0); assert(keys == 7);
+        SEND(9, 3, 1, 128, 128); SEND(9, 3, 1, 255, 128); assert(joy[1] == 3 && fire[1] && keys == 7);
+        SEND(9, 2, 0, 0, 0, 0, 0, 0, 0, 0); assert(keys == 8 && joy[1] == 3);
+        unplug();
+        /* the same from a controller of the shop: a controller, as before */
+        b2.dd = nd; plug(&b2, 1); assert(frf_tinyusb_gamepad_count() == 1 && !eps[0].k.ok); SEND(9, 2, 0, 0, 4, 0, 0, 0, 0, 0); assert(keys == 8); unplug();
+    }
+
+#ifdef AGA_PI5
+    x.dd = xd; x.no_str = 0;
+    second_up((uintptr_t)mem);
+    two(&x, &k, &z);
+#endif
     for (int i = 0; i < 64; i++) assert(guard[i] == 0x5a);           /* the buffer for the descriptors was enough */
     puts("USB driver with controllers: ok");
     return 0;

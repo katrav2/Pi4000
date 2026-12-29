@@ -11,10 +11,11 @@ sed 's/__asm__ volatile(/ASMSTUB(/g' ../../machine/arm/bm_cfg.c > "$T/bm_cfg_hos
 gcc -DBM_CFG_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections "$T/bm_cfg_host.c" -O1 -g -w -DBM_FAT_HOST_TEST -DASMSTUB\(...\)='((void)0)' -Istub -I../../machine/arm -o "$T/t" \
     hd_test.c sd_file.c ../../machine/arm/bm_fat.c ../../machine/arm/bm_fat_usb.c "$T/bm_hd_host.c" "$T/bm_cd_host.c"
 IMG="$T/sd.img"
-truncate -s 300M "$IMG"
+MB=${HD_MB:-300}
+truncate -s ${MB}M "$IMG"
 parted -s "$IMG" mklabel msdos mkpart primary fat32 1MiB 100%
 parted -s "$IMG" set 1 lba on; printf '\x07' | dd of="$IMG" bs=1 seek=450 conv=notrunc status=none
-dd if=/dev/zero of="$T/p.img" bs=1M count=299 status=none
+dd if=/dev/zero of="$T/p.img" bs=1M count=$((MB - 1)) status=none
 mkfs.exfat -q "$T/p.img" >/dev/null; dd if="$T/p.img" of="$IMG" bs=1M seek=1 conv=notrunc status=none
 printf 'D\t0\tamiga\nD\t0\tamiga/hdd\nD\t0\tamiga/hdd/RTG\nF\t25400\tamiga/hdd/RTG/VideoCore.card\nF\t2065\tamiga/hdd/RTG/LIESMICH.txt\nD\t0\tamiga/hdd/Games\n' > "$T/base.txt"
 "$T/t" fill "$IMG" "$T/base.txt" ""

@@ -8,23 +8,24 @@
 </p>
 
 > [!IMPORTANT]
-> **🧪 Raspberry Pi 5: BETA, not tested yet!** Since v1.92 Pi4000 should also start on a Raspberry Pi 5, but **nobody has
-> tried it on a real one so far**. It is only for the **newer board, "Rev 1.1"** (chip BCM2712 D0); the older "Rev 1.0" is not
-> supported.
+> **🧪 Raspberry Pi 5: BETA – and it runs!** GK-ICP was the first to start Pi4000 on a real Raspberry Pi 5 (v1.94): picture,
+> keyboard, mouse and SD card work. It is **one report so far**, so it stays a beta. It is only for the **newer board,
+> "Rev 1.1"** (chip BCM2712 D0); the older "Rev 1.0" is not supported.
 >
-> **Do you own a Pi 5? I would be very happy about your `log.txt`** – whether it works or not! Write the full image, make an
-> empty file `log.txt` in the folder `amiga/sys` on the drive PI4000, start again and send the file in an
-> [issue](https://github.com/simplemusic-repo/Pi4000/issues). No picture, or no such drive after the first start? Then a
-> photo of the screen, or how the green LED flashes, helps just as much. [More about the Pi 5](#raspberry-pi-5-beta)
+> **Do you own a Pi 5? I would be very happy about your `log.txt`** – whether it works or not! Write the full image, switch on
+> **F11 → System → Log**, start again and send the file `amiga/sys/log.txt` from the drive PI4000 in an
+> [issue](https://github.com/simplemusic-repo/Pi4000/issues). No picture? Then make an empty file with that name
+> on the drive yourself, that switches the log on too. No such drive either? A photo of the screen, or how the green
+> LED flashes, helps just as much. [More about the Pi 5](#raspberry-pi-5-beta)
 
 > **Thank you** to **hrwath** and **nobody**, both from the
 > [English Amiga Board](https://eab.abime.net/), for their patches: the Pi 500, the A4000 Kickstarts,
 > a much faster chipset core and sprites, and many fixes. Details [below](#origins-thanks-and-licences).
 
-> **Coming from an earlier test image?** If there is a file `log.txt` in the
-> folder `amiga/sys` on the SD card, Pi4000 keeps a diagnostic log. It is only
-> meant for tests and slows the Amiga down a little. Delete it unless you are
-> asked for a log. Since v1.30 Pi4000 no longer makes this file by itself.
+> **Having a problem?** Switch on **F11 → System → Log** (since v1.94), repeat what
+> goes wrong and send the file `amiga/sys/log.txt` from the drive PI4000 with your
+> report. Switch it off again afterwards, as it slows the Amiga down a little.
+> Before v1.94: an empty file with this name switches the log on.
 
 > **Do games stutter while scrolling?** Out of the box Pi4000 uses the
 > resolution your monitor likes best – often at 60 Hz. For silky-smooth
@@ -68,7 +69,7 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
 - Runs on **Raspberry Pi 3A+, 3B, 3B+, Zero 2 W, 4, 400 and 500** (the image picks
   the right kernel by itself; what works on the Pi 500:
   [Raspberry Pi 500](#raspberry-pi-500)). The **Raspberry Pi 5** is
-  **beta, experimental and not tested yet** (v1.92), and only for the newer
+  **beta and experimental** (v1.92, runs on a first real one), and only for the newer
   board, "Rev 1.1": [Raspberry Pi 5](#raspberry-pi-5-beta). The **Compute Module 4** has USB
   since v1.64, not yet confirmed on real hardware
 - Settings in `amiga/config/A4000.uae` in WinUAE/Amiberry format
@@ -106,8 +107,9 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
   automatic (at most 720p) or fixed 720p, 1080p or the monitor's resolution
 - Correct aspect ratio also on 4:3 and 5:4 monitors (from the monitor's EDID);
   scanlines, CRT mask, flicker fixer, brightness, gamma
-- USB keyboard, wheel mouse and controllers on Pi 3 and Pi 4/400
-  ([supported Pi 4/400 controllers](docs/SETUP.md#usb-controllers-on-pi-4-and-pi-400))
+- USB keyboard, wheel mouse and controllers on Pi 3, 4 and 400; on the Pi 500
+  and Pi 5 since v1.96, not confirmed there yet
+  ([supported controllers](docs/SETUP.md#usb-controllers-on-pi-4-and-pi-400))
 - Pair Bluetooth controllers (F11 → Bluetooth), also those with Bluetooth LE
   such as the Xbox Series ones (new in v1.85); paired ones connect by
   themselves on the next start (on the Pi 500 and Pi 5 one controller at a time)
@@ -120,8 +122,8 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
   password `amiga`. The A4000's battery clock is set from the internet time.
   Works on the [Pi 500](#raspberry-pi-500) too
 - **Update from the menu** (v1.94; F11 → System → Pi4000 update, needs WLAN): looks for a newer
-  version on GitHub, shows what is new or fixed, and installs it when you say so. Your files and settings stay, and the version
-  before can be put back ([how it works](docs/SETUP.md#updating)). Nothing is looked for or sent on its own
+  version on GitHub, shows what is new or fixed, and installs it when you say so. Your files and settings stay
+  ([how it works](docs/SETUP.md#updating)). Nothing is looked for or sent on its own
 - **Network for the Amiga** (v1.43): a network card **`uaenet.device`** (SANA-II,
   same name as in WinUAE) that goes out through the Pi's WLAN – Pi4000 is the
   router (DHCP, Amiga 10.0.2.15, like WinUAE's slirp). Web, FTP, mail, IRC,
@@ -209,7 +211,7 @@ No Kickstart ROMs, no AmigaOS and no games are included.
 | `amiga/dat` | Pi4000's own files (`amiga/` holds only folders): |
 | `amiga/dat/bm-amiga.ini` | Menu language, floppy turbo, Pi clock, mouse speed, sound (output, CD music, floppy sounds, stereo, filter), Bluetooth on/off, welcome window |
 | `amiga/dat/uhr.txt` | The Amiga's clock at the last power-off – Pi4000 makes it by itself |
-| `amiga/sys/log.txt` | The only file in `amiga/sys`, which is also on the network share. For troubleshooting: only while this file exists, Pi4000 collects a log and writes it into it. Make an empty file with this name to switch the log on, delete it to switch it off |
+| `amiga/sys/log.txt` | The only file in `amiga/sys`, which is also on the network share. For troubleshooting: Pi4000 writes its log into it while **F11 → System → Log** is on. Switched off, the file stays but nothing more is written. If that was never switched, an empty file with this name switches the log on, as before v1.94 – handy without a picture |
 | `amiga/dat/monitor.txt`, `bluetooth.txt` | Screen size and paired controllers – Pi4000 makes them by itself |
 | `amiga/dat/wlan.txt` | WLAN on/off, the last chosen network with its password and the password of the network share (`smb_password=`, default `amiga`), all in plain text – Pi4000 makes it by itself |
 | `amiga/bt`, `amiga/wlan` | Firmware for the Pi's radio chip (Bluetooth and WLAN), with licence |
@@ -250,14 +252,14 @@ menu), **F11**/**F12** close at once. Held arrow keys repeat.
 
 | Area | Contents |
 |---|---|
-| System | Kickstart, CPU (always 68040 JIT), CPU speed (full or like a real 68000 to 68060; also from the Shell with `CPUSpeed`), Chip RAM speed (real 7 MHz like an A4000, or fast like Amiberry/WinUAE), Pi clock, measured clock and temperature, chipset AGA/ECS, video standard PAL/NTSC, Quick start, Amiga reset |
+| System | Kickstart, CPU (always 68040 JIT), CPU speed (full or like a real 68000 to 68060; also from the Shell with `CPUSpeed`), Chip RAM speed (real 7 MHz like an A4000, or fast like Amiberry/WinUAE), Pi clock, measured clock and temperature, chipset AGA/ECS, video standard PAL/NTSC, Quick start, Fake identity (off, or UAE for software that looks for it, such as Coffin), Amiga reset, Log (writes `amiga/sys/log.txt`, for reports), Pi4000 update |
 | Memory | Chip RAM, Fast RAM (Max, or 8 MB Zorro II for old programs with 24-bit addresses), Zorro III RAM (128 MB), Emu68 RAM (the Pi's RAM, about 880 MB) – each free / total |
 | Display | Scanlines, shape, CRT mask, look, size, scale, brightness, gamma, flicker fixer, softening (Soft H/V), HDMI output, Smooth scrolling (no picture shown twice; the Amiga follows the display, or HDMI lockstep), Monitor (the Pi's temperature and frames per second in the top right corner: green, yellow at the temperature limit, red while the Pi throttles or gets too little voltage) |
 | Drives | Number of floppy drives, floppy turbo, hard disks DH0–DH3, the CD drive CD0 (the disc changes at once), the USB stick (mount / eject, automatic), make a new hard disk (an .hdf or a folder) |
 | Controller | Amiga port, fire, fire 2, jump, autofire, setups under your own names, keyboard joystick, mouse speed |
 | CD32 pad | The CD32 pad on or off, which button of your controller is which, the button that opens this menu |
 | CD32 pad | CD32 pad with seven buttons on or off; off: set up your own controller (which button is L1, R1, L2 ...) |
-| Bluetooth | Search for controllers, pair, remove all pairings (a removed controller stays out until it is paired again) |
+| Bluetooth | On or off (at once, kept without Save), search for controllers, pair, remove all pairings (a removed controller stays out until it is paired again) |
 | WLAN | On/off, network (Enter: list of networks, then password), status, address of the file page, network share and its password |
 | Sound | Sound output (HDMI, jack, USB sound card), volume, CD music (0–100 %), floppy drive sounds (0–100 %), stereo, pseudo stereo (0–100 %, with delay), audio filter, sound channels |
 | Menu | Language English / Deutsch |
@@ -340,7 +342,7 @@ default applies.
   (chosen automatically), with WLAN and Bluetooth, there for one
   controller at a time; see below
 - **Raspberry Pi 5** – **beta (experimental)** since v1.92, **only the newer board
-  ("Rev 1.1", chip BCM2712 D0)**, not tested on a real one yet; see
+  ("Rev 1.1", chip BCM2712 D0)**, one report of a real one that runs; see
   [below](#raspberry-pi-5-beta)
 
 ### Raspberry Pi 500
@@ -374,8 +376,9 @@ What is still open:
 
 ### Raspberry Pi 5 (beta)
 
-> **Beta, experimental, and only for the newer Raspberry Pi 5.** Nobody has tried it on a real board yet.
-> It may not start at all. A `log.txt` from Pi 5 owners is very welcome.
+> **Beta, experimental, and only for the newer Raspberry Pi 5.** It runs on a first real board
+> (v1.94, thanks to GK-ICP): picture, USB keyboard and mouse, SD card. Everything else is not confirmed yet.
+> A `log.txt` from Pi 5 owners is very welcome.
 
 - **Only boards with the newer chip, BCM2712 stepping D0.** That is **"Raspberry Pi 5 Model B Rev 1.1"**. In
   Raspberry Pi OS `cat /proc/device-tree/model` shows it. All boards with 1 or 16 GB have it, with 2, 4 and 8 GB it depends on
@@ -383,7 +386,7 @@ What is still open:
 - **The older boards ("Rev 1.0", chip C1) are not supported.** Pi4000 should say so on the screen there, and the green LED
   flashes in groups of seven.
 - It runs the Pi 500's kernel, so what works and what is missing should be the same as in the table above: **one
-  Bluetooth controller at a time** (since v1.93, not tested on a Pi 5 either), **no USB controllers yet**, no CRT effects, no LEDs or joysticks on the GPIO pins.
+  Bluetooth controller at a time** (since v1.93, not tested on a Pi 5 either), USB controllers since v1.96 (not confirmed yet), no CRT effects, no LEDs or joysticks on the GPIO pins.
 - A fan in the board's own socket is switched on at 60 °C and off again below 50 °C, always at full speed.
 - A Pi 5 needs the **full image** the first time, not an update.
 

@@ -664,8 +664,10 @@ static const char *fw_name(void)
     return 0;
 }
 
+static int fw_nomem;                        /* fw_load gave 0: the file is there, but no memory for it */
 static uint8_t *fw_load(const char *name, const char *ext, uint32_t *len, uint32_t extra)
 {
+    fw_nomem = 0;
     char path[48] = "amiga/wlan/";
     int j = 11;
     for (int k = 0; name[k]; k++) path[j++] = name[k];
@@ -675,7 +677,7 @@ static uint8_t *fw_load(const char *name, const char *ext, uint32_t *len, uint32
     bm_file_t f;
     if (bm_fat_find(path, &f) || f.is_dir || !f.size || f.size > 1024 * 1024) return 0;
     uint8_t *b = tlsf_malloc(tlsf, (uint32_t)f.size + extra + 8);
-    if (!b) return 0;
+    if (!b) { fw_nomem = 1; kprintf("[WLAN] %s: no memory for its %u KB\n", path, (uint32_t)(f.size >> 10) + 1u); return 0; }
     int n = bm_fat_read(&f, b, (uint32_t)f.size);
     if (n != (int)f.size) { tlsf_free(tlsf, b); return 0; }
     *len = (uint32_t)n;
@@ -735,10 +737,17 @@ static uint32_t rx_frames, tx_frames, rx_drops, tx_drops, ev_count, rx_bcast, rx
 static void handle_frame(uint8_t *f, uint32_t len);
 static void hs_rx(const uint8_t *e, uint32_t n);
 
-static int f2_write(uint8_t *buf, uint32_t len)
+/* v1.95 (issue #61): the Pi 3's chip gets a data frame at its own length, whole
+   blocks and then the rest - as Linux (brcmf_sdiod_skbuff_write) and Plan 9
+   send it. Since v1.28 frames over 512 bytes were filled up to whole blocks, more
+   than their header says (4 bytes for a full one, up to 500 for others); Linux
+   does that only where it tells the chip (tail_pad), and for commands. Whether
+   that is why this chip falls silent while large files are copied is not known.
+   The other chips never did and stay as they were. */
+static int f2_write(uint8_t *buf, uint32_t len, int data)
 {
     uint32_t n = (len + 3) & ~3u;
-    if (n > 512) n = (n + 511) & ~511u;                   /* whole blocks */
+    if (n > 512 && !(data && chip_id == 43430)) n = (n + 511) & ~511u;   /* whole blocks */
     for (uint32_t k = len; k < n; k++) buf[k] = 0;
     return cmd53(2, 1, 0x8000, 1, buf, n);
 }
@@ -797,7 +806,7 @@ static int send_frame(int chan, uint8_t *buf, uint32_t len)
     put32(buf + 4, tx_seq | ((uint32_t)chan << 8) | (12u << 24));
     put32(buf + 8, 0);
     tx_seq++;
-    int rc = f2_write(buf, len);
+    int rc = f2_write(buf, len, chan == 2);
     tx_end = us_now();
     if (rc) kprintf("[WLAN] send on channel %d: error %d\n", chan, rc);
     else { tx_frames++; tx_unheard++; }
@@ -821,44 +830,93 @@ static void wake_chip(void)
     wake_own = 1; send_frame(0, b, 12 + 16 + 4); wake_own = 0;
 }
 
-/* frames from the chip: as long as it says there are */
+static uint64_t service_core = ~0ull;      /* MPIDR of the core that runs bm_wlan_service() */
+static uint64_t this_core(void);
+
+/* one frame from the chip into b: its length, 0 there is none, -1 trouble */
 static int rx_big;
+static int read_one(uint8_t *b)
+{
+    if (cmd53(2, 0, 0x8000, 0, b, 64)) return -1;
+    uint32_t len = get16(b), chk = get16(b + 2);
+    if (!(len | chk)) return 0;                               /* no more */
+    if (((len ^ chk) & 0xffff) != 0xffff || len < 12 || len > 2048) {
+        kprintf("[WLAN] bad frame header %04x/%04x\n", len, chk);
+        /* abort the frame: tell the chip (terminate read) */
+        wb(0, 0x06, 2);                                       /* abort function 2 */
+        bp_wr(c_sdio->base + SD_TOSBMAILBOX, 1u);              /* NAK */
+        return 0;
+    }
+    if (len > 64) {
+        /* like brcmfmac: read the rest in ONE transfer; above the F2
+           block size pad it to whole blocks so no byte-mode tail
+           follows a block read (that desyncs the F2 FIFO) */
+        uint32_t rest = (len - 64 + 3) & ~3u;
+        if (rest > fn_blk[2]) rest = (rest + fn_blk[2] - 1) & ~(fn_blk[2] - 1);
+        if (cmd53(2, 0, 0x8000, 0, b + 64, rest)) {
+            kprintf("[WLAN] rx read error, frame %u bytes\n", len);
+            return -1;
+        }
+        if (len > 600 && rx_big < 5) {
+            rx_big++;
+            kprintf("[WLAN] big frame %u bytes (read %u)\n", len, rest + 64);
+        }
+    }
+    uint32_t sw2 = get32(b + 8);
+    uint8_t mx = (uint8_t)(sw2 >> 8);
+    fc_mask = (uint8_t)sw2;
+    tx_unheard = 0;
+    if ((uint8_t)(mx - tx_seq) <= 0x40) tx_max = mx;
+    rx_seq = b[4] + 1;
+    return (int)len;
+}
+
+/* v1.95 (issue #66): while the SD card writes, core 2 stood still for up to
+   several ms at a time and the frames waited in the chip - a copy from the
+   network onto the card went at 2.6 MB/s, whatever the protocol. The card's
+   driver calls bm_wlan_meanwhile() now while it waits. Only the frames are
+   fetched there and put aside: what they lead to (the network above, the
+   share) may itself use the card, whose lock is held. read_frames() takes
+   them first, so the order stays. Not on the Pi 3: its card driver is another. */
+#ifndef AGA_PI3
+#define ASIDE 32u
+static uint8_t as_buf[ASIDE][2048 + 64] __attribute__((aligned(8)));
+static uint32_t as_rd, as_wr;               /* core 2 only */
+uint32_t bm_wlan_aside;                     /* for log.txt: fetched like this so far */
+static uint64_t as_again;                   /* nothing there: asked again at this time */
+#define AS_ANY (as_rd != as_wr)
+static int in_run(void);
+void bm_wlan_meanwhile(void)
+{
+    if (this_core() != service_core || !in_run() || as_wr - as_rd >= ASIDE) return;   /* settings are written by other cores */
+    uint64_t t = us_now();
+    if (t < as_again) return;
+    int n = read_one(as_buf[as_wr % ASIDE]);
+    if (n > 0) { as_wr++; bm_wlan_aside++; }
+    else as_again = us_now() + (n ? 5000u : 400u);
+}
+#else
+#define AS_ANY 0
+#endif
+
+/* frames from the chip: as long as it says there are */
 static int read_frames(int max)
 {
     int got = 0;
     for (; got < max; got++) {
-        if (cmd53(2, 0, 0x8000, 0, rxb, 64)) return -1;
-        uint32_t len = get16(rxb), chk = get16(rxb + 2);
-        if (!(len | chk)) break;                              /* no more */
-        if (((len ^ chk) & 0xffff) != 0xffff || len < 12 || len > 2048) {
-            kprintf("[WLAN] bad frame header %04x/%04x\n", len, chk);
-            /* abort the frame: tell the chip (terminate read) */
-            wb(0, 0x06, 2);                                   /* abort function 2 */
-            bp_wr(c_sdio->base + SD_TOSBMAILBOX, 1u);          /* NAK */
-            break;
+#ifndef AGA_PI3
+        if (AS_ANY) {
+            uint8_t *b = as_buf[as_rd % ASIDE];
+            handle_frame(b, get16(b));                        /* its place is free only after that */
+            if (AS_ANY) as_rd++;                              /* unless the WLAN was switched off in there */
+            rx_frames++;
+            continue;
         }
-        if (len > 64) {
-            /* like brcmfmac: read the rest in ONE transfer; above the F2
-               block size pad it to whole blocks so no byte-mode tail
-               follows a block read (that desyncs the F2 FIFO) */
-            uint32_t rest = (len - 64 + 3) & ~3u;
-            if (rest > fn_blk[2]) rest = (rest + fn_blk[2] - 1) & ~(fn_blk[2] - 1);
-            if (cmd53(2, 0, 0x8000, 0, rxb + 64, rest)) {
-                kprintf("[WLAN] rx read error, frame %u bytes\n", len);
-                return -1;
-            }
-            if (len > 600 && rx_big < 5) {
-                rx_big++;
-                kprintf("[WLAN] big frame %u bytes (read %u)\n", len, rest + 64);
-            }
-        }
-        uint32_t sw2 = get32(rxb + 8);
-        uint8_t mx = (uint8_t)(sw2 >> 8);
-        fc_mask = (uint8_t)sw2;
-        tx_unheard = 0;
-        if ((uint8_t)(mx - tx_seq) <= 0x40) tx_max = mx;
-        rx_seq = rxb[4] + 1;
-        handle_frame(rxb, len);
+#endif
+        int len = read_one(rxb);
+        if (len < 0) return -1;
+        if (!len) break;
+        handle_frame(rxb, (uint32_t)len);
         rx_frames++;
     }
     return got;
@@ -889,7 +947,7 @@ static void poll(void)
        does with rxpending), and look once every 100 ms anyway. Before, the
        first burst of network traffic after connecting stopped all receiving. */
     uint64_t now = us_now();
-    if ((is & I_HMB_FRAME) || rx_more || now - rx_check_us > 100000) {
+    if ((is & I_HMB_FRAME) || rx_more || AS_ANY || now - rx_check_us > 100000) {
         rx_check_us = now;
         int got = read_frames(16);
         rx_more = got >= 16;
@@ -983,6 +1041,8 @@ static void (*eth_rx)(const uint8_t *, uint32_t);
 void bm_wlan_set_rx(void (*cb)(const uint8_t *, uint32_t)) { eth_rx = cb; }
 
 #define EV_SET_SSID 0
+#define EV_AUTH     3
+#define EV_ASSOC    7
 #define EV_DEAUTH 5
 #define EV_DEAUTH_IND 6
 #define EV_DISASSOC 11
@@ -1075,6 +1135,7 @@ static void scan_finish(void)
     kprintf("[WLAN] scan: %d network(s) (%u ms)\n", w_ntmp, (uint32_t)(us_now() / 1000));
 }
 
+static uint64_t join_t;                     /* the last join was asked for */
 static void handle_event(const uint8_t *e, uint32_t n)
 {
     /* e: Ethernet header (14), Broadcom header (10), message (48), data */
@@ -1111,8 +1172,12 @@ static void handle_event(const uint8_t *e, uint32_t n)
         }
         break;
     case EV_SET_SSID:
-        kprintf("[WLAN] event: join %s (status %u)\n", status == 0 ? "ok" : "failed", status);
+        kprintf("[WLAN] event: join %s (status %u) after %u ms\n", status == 0 ? "ok" : "failed", status, (uint32_t)((us_now() - join_t) / 1000));
         if (status == 0) join_done = 1; else join_fail = (int)(status + 1);
+        break;
+    case EV_AUTH: case EV_ASSOC:                               /* v1.95: what the access point says to it (issue #61) */
+        kprintf("[WLAN] event: %s status %u reason %u after %u ms\n", type == EV_AUTH ? "authentication" : "association", status, reason,
+                (uint32_t)((us_now() - join_t) / 1000));
         break;
     case EV_PSK_SUP:
         kprintf("[WLAN] event: key exchange status %u reason %u\n", status, reason);
@@ -1228,6 +1293,9 @@ static uint32_t fwn, nvn, fwpos;
 static const char *fwname;
 
 static void go(int s) { st = s; st_t = us_now(); }
+#ifndef AGA_PI3
+static int in_run(void) { return st == S_RUN && w_state == BM_WLAN_CONNECTED; }
+#endif
 static void fail(const char *why)
 {
     set_err(why);
@@ -1242,7 +1310,7 @@ static int clm_load(void)
 {
     uint32_t n = 0;
     uint8_t *b = fw_load(fwname, "clm_blob", &n, 0);
-    if (!b) { kprintf("[WLAN] no CLM file - the firmware's built-in channel rules\n"); return 0; }
+    if (!b) { kprintf("[WLAN] %s - the firmware's built-in channel rules\n", fw_nomem ? "CLM file not loaded" : "no CLM file"); return 0; }
     uint8_t chunk[12 + 1400];
     uint32_t pos = 0;
     int rc = 0;
@@ -1270,20 +1338,60 @@ static int events_set(void)
 {
     uint8_t ev[16];
     memset(ev, 0, sizeof ev);
-    const int evs[] = { EV_SET_SSID, EV_DEAUTH, EV_DEAUTH_IND, EV_DISASSOC, EV_DISASSOC_IND, EV_LINK, EV_PSK_SUP, EV_ESCAN };
+    const int evs[] = { EV_SET_SSID, EV_AUTH, EV_ASSOC, EV_DEAUTH, EV_DEAUTH_IND, EV_DISASSOC, EV_DISASSOC_IND, EV_LINK, EV_PSK_SUP, EV_ESCAN };
     for (unsigned i = 0; i < sizeof evs / sizeof evs[0]; i++) ev[evs[i] / 8] |= (uint8_t)(1u << (evs[i] % 8));
     int rc = iovar_set3("event_msgs", ev, sizeof ev);
     events_ok = rc == 0;
     return rc;
 }
 
+/* Pi 4, bundled 43455 firmware: on channel 11, both Xbox pads advertised
+   but pairing ended in 0x3e. With WLAN off the 1914 paired.
+   Try the newer firmware's coexistence setting in RAM on 2.4 GHz only.
+   See RPi-Distro/bluez-firmware#13. Leave custom settings alone. */
+static int btc_43455, btc_changed, join_channel;
+static int btc_read51(uint32_t *value)
+{
+    uint8_t q[sizeof "btc_params" + 4] = "btc_params";
+    uint8_t b[4];
+    put32(q + sizeof "btc_params", 51);
+    int rc = ioctl_x(0, 262, q, sizeof q, b, sizeof b);
+    if (rc || ioc_resp_len < 4) return rc ? rc : -1;
+    *value = get32(b);
+    return 0;
+}
+
+static void btc_join(void)
+{
+    extern volatile int bm_bt_enable __attribute__((weak));
+    int shared = join_channel >= 1 && join_channel <= 14 && (!&bm_bt_enable || bm_bt_enable);   /* Bluetooth off: nothing to share */
+    if (!btc_43455 || (!shared && !btc_changed)) return;
+    uint32_t was, now, want = shared ? 0x1f0 : 0x190;
+    int rc = btc_read51(&was);
+    if (rc) { kprintf("[WLAN] btc_params 51: read failed (%d)\n", rc); return; }
+    if (btc_changed && was != 0x1f0) btc_changed = 0;
+    if (shared ? was != 0x190 : !btc_changed) {
+        kprintf("[WLAN] btc_params 51: keeping %x\n", was);
+        return;
+    }
+    uint8_t b[8];
+    put32(b, 51); put32(b + 4, want);
+    rc = iovar_set("btc_params", b, sizeof b);
+    if (!rc) { btc_changed = 1; rc = btc_read51(&now); }
+    if (rc) { kprintf("[WLAN] btc_params 51: %x to %x failed (%d)\n", was, want, rc); return; }
+    btc_changed = now == 0x1f0;
+    kprintf("[WLAN] btc_params 51: %x to %x, read back %x\n", was, want, now);
+}
+
 static int proto_init(void)
 {
     char ver[128];
+    btc_43455 = btc_changed = join_channel = 0;
     memset(ver, 0, sizeof ver);
     if (iovar_get("ver", ver, sizeof ver - 1) == 0) {
         for (int i = 0; ver[i]; i++) if (ver[i] == '\n' || ver[i] == '\r') ver[i] = ' ';
         kprintf("[WLAN] firmware: %s\n", ver);
+        btc_43455 = chip_id == 0x4345 && chip_rev == 6 && strstr(ver, "version 7.45.241 ");
     }
     iovar_set_int("bus:txglom", 0);                            /* no superframes to us */
     uint8_t mac[8];
@@ -1602,7 +1710,6 @@ static void disassoc(void)
     }
 }
 
-static uint64_t join_t;
 static uint64_t join_retry_at;             /* v1.43: 0 = no second try planned */
 static int join_saved;                     /* v1.59: the network from wlan.txt, not one just typed in */
 static uint32_t join_retries;
@@ -1668,17 +1775,26 @@ static void chip_says(void)
 static uint64_t held_until;             /* the network is kept until then; 0: not */
 static char held_ssid[33];
 static void net_let_go(void) { if (held_until) { held_until = 0; bm_net_link(0); } }
+/* v1.95: 1.5 s (3 s until v1.94). A PC gives up its connection after about 9 s
+   without an answer, and the way back takes 6 */
+#define CHIP_SILENT_US 1500000u
 static int chip_hung(uint64_t t)
 {
     static uint32_t rx_was, late_was; static uint64_t alive;
     if (rx_was != rx_frames || w_state != BM_WLAN_CONNECTED) { rx_was = rx_frames; late_was = fc_late; alive = t; wake_lost = 0; return 0; }
-    if (t - alive < 3000000u || !((txq_rd != txq_wr && (!credit() || flow_off() || fc_late != late_was)) || (wake_ok && wake_lost >= 4))) return 0;
+    if (t - alive < (flow_off() ? 3000000u : CHIP_SILENT_US) || !((txq_rd != txq_wr && (!credit() || flow_off() || fc_late != late_was)) || (wake_ok && wake_lost >= 4))) return 0;
     kprintf("[WLAN] %u s: the chip has stopped (credit %u/%u, %u frames waiting, %u commands unanswered) - starting it again\n",
             (uint32_t)(t / 1000000), (unsigned)tx_seq, (unsigned)tx_max, txq_wr - txq_rd, (unsigned)wake_lost);
     kprintf("[WLAN] chip: %u frames given to it since its last one, flow %02x/%d, held up %u times, %u ms, given up %u\n",
             tx_unheard, fc_mask, fc_line, fc_n, fc_us / 1000, fc_late);
     kprintf("[WLAN] chip: interrupts %08x, message %08x, clock %02x\n", bp_rd(c_sdio->base + SD_INTSTATUS),
             bp_rd(c_sdio->base + SD_TOHOSTMBDATA), rb(1, SB_CHIPCLKCSR));
+    {   /* v1.95: a weak power supply? Bit 0 now, bit 16 since the start */
+        extern int aga_arm_clock(uint32_t set_hz, uint32_t *cur, uint32_t *mx, uint32_t *mn, uint32_t *meas, int *temp_c, uint32_t *thr) __attribute__((weak));
+        uint32_t a, b, c, d, thr = 0; int temp = 0;
+        if (aga_arm_clock && !aga_arm_clock(0, &a, &b, &c, &d, &temp, &thr))
+            kprintf("[WLAN] the Pi: %d C, voltage %s\n", temp, thr & 1 ? "TOO LOW" : thr & 0x10000u ? "was too low since the start" : "never too low");
+    }
     chip_says();
     held_until = t + 60000000u;
     scpy(held_ssid, w_cur_ssid, sizeof held_ssid);
@@ -1757,16 +1873,19 @@ static int start_join(void)
     put32(ss, sl);
     memcpy(ss + 4, w_join_ssid, sl);
     uint32_t jl = 36;
+    join_channel = 0;
     for (int i = 0; i < w_nnets; i++)
         if (!strcmp(w_nets[i].ssid, w_join_ssid) && (w_nets[i].bssid[0] | w_nets[i].bssid[1] | w_nets[i].bssid[2] |
                                                     w_nets[i].bssid[3] | w_nets[i].bssid[4] | w_nets[i].bssid[5])) {
             const uint8_t *b = w_nets[i].bssid;
+            join_channel = w_nets[i].channel;
             memcpy(ss + 36, b, 6);                                /* chanspec_num (ss+44) stays 0 */
             jl = 36 + 12;
             kprintf("[WLAN] access point %02x:%02x:%02x:%02x:%02x:%02x (%d dBm, channel %d, %d with this name)\n",
                     b[0], b[1], b[2], b[3], b[4], b[5], w_nets[i].rssi, w_nets[i].channel, w_nets[i].aps);
             break;
         }
+    join_t = us_now();
     int rc = ioctl_x(1, 26, ss, jl, 0, 0);
     if (rc == -3 && !link_up && join_hung("the join")) return -1;
     join_t = us_now();
@@ -1837,6 +1956,9 @@ static void power_off(void)
     wl_on(0, 0);
     link_up = keyed = 0;
     txq_rd = txq_wr;
+#ifndef AGA_PI3
+    as_rd = as_wr = 0;
+#endif
     w_cur_ssid[0] = 0;
 }
 
@@ -1864,8 +1986,7 @@ static void sign_off(void)
 /* The Pi restarts or switches off: any core, once, nothing on WLAN after it.
    The chip is core 2's: another core asks and waits, but never for ever. */
 static int bye;                            /* 1 asked for, 2 done */
-static uint64_t service_core = ~0ull;      /* MPIDR of the core that runs bm_wlan_service() */
-static uint64_t this_core(void) { uint64_t m; __asm__ volatile("mrs %0, mpidr_el1" : "=r"(m)); return m; }
+static uint64_t this_core(void) { uint64_t m = 0; __asm__ volatile("mrs %0, mpidr_el1" : "=r"(m)); return m; }
 void bm_wlan_sign_off(void)
 {
     if (st != S_RUN || !link_up || __atomic_load_n(&bye, __ATOMIC_ACQUIRE) == 2) return;
@@ -1969,8 +2090,10 @@ void bm_wlan_service(void)
         if (!fwname) { fail(L("Unknown WLAN chip", "Unbekannter WLAN-Chip")); return; }
         scpy(w_chip, fwname, sizeof w_chip);
         fwb = fw_load(fwname, "bin", &fwn, 0);
+        if (!fwb && fw_nomem) { fail(L("Not enough memory", "Speicher reicht nicht")); return; }
         if (!fwb) { kprintf("[WLAN] amiga/wlan/%s.bin missing\n", fwname); fail(L("Firmware missing (amiga/wlan)", "Firmware fehlt (amiga/wlan)")); return; }
         nvb = fw_load(fwname, "txt", &nvn, 64);
+        if (!nvb && fw_nomem) { fail(L("Not enough memory", "Speicher reicht nicht")); return; }
         if (!nvb) { kprintf("[WLAN] amiga/wlan/%s.txt missing\n", fwname); fail(L("Firmware missing (amiga/wlan)", "Firmware fehlt (amiga/wlan)")); return; }
         nvn = nvram_pack(nvb, nvn);
         if (nvn > ram_size / 4 || fwn + nvn > ram_size) { fail(L("Firmware too large", "Firmware zu gross")); return; }
@@ -2056,6 +2179,9 @@ void bm_wlan_service(void)
         tx_seq = 255; tx_max = 0; rx_seq = 0;
         wake_due = wake_out = wake_lost = wake_ok = 0;
         fc_reset();
+#ifndef AGA_PI3
+        as_rd = as_wr = 0;
+#endif
         go(S_PROTO);
         return;
     }
@@ -2075,7 +2201,7 @@ void bm_wlan_service(void)
     }
 
     /* S_RUN: poll every 2 ms (at once when there is something to send) */
-    if (txq_rd != txq_wr || (uint32_t)(t - last_poll_us) > 2000 || scanning) {
+    if (txq_rd != txq_wr || (uint32_t)((uint32_t)t - last_poll_us) > 2000 || scanning) {
         last_poll_us = (uint32_t)t;
         poll();
         tx_drain();
@@ -2097,7 +2223,10 @@ void bm_wlan_service(void)
     }
     if (w_want_scan && (scanning || scan_again_at)) w_want_scan = 0;   /* one is under way already */
     if (scan_again_at && t >= scan_again_at && !scanning) { scan_again_at = 0; start_scan(); }
-    if (scanning && t - scan_t > 15000000) scan_finish();
+    /* the time now, not t (v1.98, issue #73): t is from before start_scan(), so a
+       search begun just above was "longer than 15 s" already and ended at once,
+       with nothing found. Only the search for a saved network did not pass here */
+    if (scanning && us_now() - scan_t > 15000000) scan_finish();
     if (join_retry_at && t >= join_retry_at && w_state == BM_WLAN_READY && !w_want_join && !scanning && !scan_again_at) {
         join_retry_at = 0;
         w_want_join = 1;                                       /* not in the last list: it searches first */
@@ -2172,6 +2301,7 @@ void bm_wlan_service(void)
                 int rc = iovar_set("mpc", z2, 4);
                 kprintf("[WLAN] power save: set %d, now %d (read %d), mpc off %d\n", rp, (int)get32(pm), rg, rc);
             }
+            btc_join();
             bm_net_link(1);
         } else if (join_fail || t - join_t > 20000000) {
             kprintf("[WLAN] join failed (%d)\n", join_fail);
@@ -2195,7 +2325,7 @@ void bm_wlan_service(void)
                 uint32_t wait = no_m1 && !join_retries ? 1000000u : join_retries < 3 ? 5000000u << join_retries : 30000000u;
                 /* v1.88: a connection is being kept for us: the first join after the chip
                    was started again fails, the access point still knows the old one */
-                if (held_until) wait = 1500000u;
+                if (held_until) wait = 300000u;             /* v1.95: 1.5 s before */
                 join_retries++;
                 join_retry_at = us_now() + wait;
                 kprintf("[WLAN] trying again in %u ms\n", wait / 1000);

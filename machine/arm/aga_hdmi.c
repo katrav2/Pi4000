@@ -1175,6 +1175,7 @@ extern uintptr_t mmu_virt2phys(uintptr_t virt);
 struct ahi_hdr { uint32_t magic, frames, wr, rd, rate, flags, res[2]; };
 static struct ahi_hdr *volatile ahi_live __attribute__((aligned(64)));   /* vlastita linija: jezgra 3 polla ga parkirana */
 static uint32_t ahi_latch;
+static uint32_t ahi_gen, ahi_gen_seen;           /* a new ring may lie where the old one was (AGA-Storm 1.129) */
 static struct ahi_hdr *ahi_cur;                  /* jezgre 3: ring koji feed čita */
 static uint32_t ahi_rd, ahi_mask, ahi_under;
 static const int16_t *ahi_pcm;
@@ -1288,8 +1289,11 @@ static int ahi_mapped(uint32_t a, uint32_t n)
 {
     extern volatile uint32_t bm_z2ram_code;      /* v1.91: the Zorro II card has memory of its own; read by address, as here */
     extern uintptr_t bm_z2ram_phys;
-    uint32_t z = bm_z2ram_code;
-    uintptr_t off = z && a >= z && (uint64_t)a + n <= (uint64_t)z + (8u << 20) ? bm_z2ram_phys - z : 0;
+    extern uintptr_t frf_z3ram_phys;             /* so does the Zorro III card */
+    extern uint32_t frf_z3ram_guest_base, frf_z3ram_size;
+    uint32_t z = bm_z2ram_code, z3 = frf_z3ram_guest_base;
+    uintptr_t off = z && a >= z && (uint64_t)a + n <= (uint64_t)z + (8u << 20) ? bm_z2ram_phys - z
+                  : z3 && a >= z3 && (uint64_t)a + n <= (uint64_t)z3 + frf_z3ram_size ? frf_z3ram_phys - z3 : 0;
     for (uint32_t p = a & ~4095u; p < a + n; p += 4096)
         if (mmu_virt2phys((uintptr_t)p) != (uintptr_t)p + off) return 0;
     return 1;
@@ -1297,6 +1301,7 @@ static int ahi_mapped(uint32_t a, uint32_t n)
 
 void aga_hdmi_ahi(int on)
 {
+    __atomic_add_fetch(&ahi_gen, 1, __ATOMIC_RELEASE);   /* before the ring: the feed reads it after */
     if (!on) {
         __atomic_store_n(&ahi_live, (struct ahi_hdr *)0, __ATOMIC_RELEASE);
         ahi_report(0);
@@ -1658,7 +1663,7 @@ common:
     {   extern int bm_cdda_begin(uint32_t rate, int32_t master, int32_t *gain);
         f->cd_on = hdmi_muted ? 0 : bm_cdda_begin(rate_hz[f->ri], hdmi_gain16, &f->cd_g); }
     f->fs_g = hdmi_muted ? 0 : bm_floppysnd_begin(rate_hz[f->ri]);
-    f->ahi_g = hdmi_muted ? 0 : __atomic_load_n(&hifi_gain16, __ATOMIC_ACQUIRE);
+    f->ahi_g = hdmi_muted ? 0 : (int32_t)(((int64_t)__atomic_load_n(&hifi_gain16, __ATOMIC_ACQUIRE) * hdmi_gain16) >> 16);   /* Pi4000: F11's volume is for all sound */
     /* efekti: izračunati ponovno kad se postavka ili rate promijenio */
     uint32_t fq = __atomic_load_n(&fx_seq, __ATOMIC_ACQUIRE);
     if (fq != fx_seen || f->ri != fx_ri) {
@@ -1705,8 +1710,10 @@ common:
     f->mon = mh;
     /* AHI: ring sada, i što je driver upisao u njega */
     struct ahi_hdr *ah = __atomic_load_n(&ahi_live, __ATOMIC_ACQUIRE);
-    if (ah != ahi_cur) {
+    uint32_t gen = __atomic_load_n(&ahi_gen, __ATOMIC_ACQUIRE);
+    if (ah != ahi_cur || gen != ahi_gen_seen) {
         ahi_cur = ah;
+        ahi_gen_seen = gen;
         if (ah) {
             ahi_rd = ah->rd;
             ahi_mask = ah->frames - 1;

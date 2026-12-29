@@ -1052,7 +1052,7 @@ static uint32_t do_query_directory(ctx_t *x)
             h->ents = l.e; h->nents = l.n;
         } else {
             lst_t l = { 0, 0, 0 };
-            bm_fat_list(h->path, list_cb, &l);
+            bm_fat_list_all(h->path, list_cb, &l);
             h->ents = l.e; h->nents = l.n;
         }
         h->listed = 1;
@@ -1187,7 +1187,7 @@ static uint32_t do_set_info(ctx_t *x)
         if (del && (h->kind == 0 || is_root4(h->path) || bm_smb_in_use(h->path))) { kprintf("[SMB] refused: delete %s\n", h->path); return err_body(x, h->kind == 0 || is_root4(h->path) ? ST_WRITE_PROTECTED : ST_SHARING_VIOLATION); }
         if (del && h->kind == 1) {
             lst_t l = { 0, 0, 0 };
-            bm_fat_list(h->path, list_cb, &l);
+            bm_fat_list_all(h->path, list_cb, &l);
             int n = l.n;
             if (l.e) SMB_FREE(l.e);
             if (n) return err_body(x, ST_DIRECTORY_NOT_EMPTY);

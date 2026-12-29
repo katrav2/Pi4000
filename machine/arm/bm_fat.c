@@ -488,6 +488,25 @@ static int fat_list_nl(const char *dir, walk_fn cb, void *ctx)
     return walk_all(&d, cb, ctx, 0);
 }
 
+/* what a Mac leaves in every folder: ._name and .DS_Store. Lists do not show it */
+static int mac_junk(const bm_file_t *f)
+{
+    return !f->is_dir && f->name[0] == '.' && (f->name[1] == '_' || (strlen(f->name) == 9 && ieq(f->name, ".DS_Store", 9)));
+}
+struct vis_ctx { walk_fn cb; void *ctx; };
+static int vis_cb(const bm_file_t *f, void *v)
+{
+    struct vis_ctx *c = v;
+    return mac_junk(f) ? 0 : c->cb(f, c->ctx);
+}
+static int fat_list_all_nl(const char *dir, walk_fn cb, void *ctx)
+{
+    bm_file_t d;
+    struct vis_ctx c = { cb, ctx };
+    if (fat_find_nl(dir, &d) || !d.is_dir) return -1;
+    return walk_all(&d, vis_cb, &c, 1);
+}
+
 /* ---- reading -------------------------------------------------------------- */
 
 static int fat_read_at_nl(const bm_file_t *f, uint64_t off, void *buf, uint32_t len)
@@ -507,8 +526,10 @@ static int fat_read_at_nl(const bm_file_t *f, uint64_t off, void *buf, uint32_t 
     while (got < len && !is_eoc(c)) {
         uint32_t lba = clus_lba(c) + o / 512u, so = o % 512u, n;
         if (so == 0 && len - got >= 512u) {
-            uint32_t k = (cb - o) / 512u;
-            if (k > (len - got) / 512u) k = (len - got) / 512u;
+            uint32_t k = (cb - o) / 512u, want = (len - got) / 512u;
+            /* clusters that follow each other on the card: one command, up to 64 KB */
+            while (k < want && k + f_spc <= 128u && chain_next(&ch, c) == c + 1) { c++; at++; o -= cb; k += f_spc; }
+            if (k > want) k = want;
             if (bm_sd_read(lba, k, out + got)) return -2;
             n = k * 512u;
         } else {
@@ -627,10 +648,16 @@ static int fat_space_nl(uint64_t *total, uint64_t *freeb)
                 for (uint32_t i = 0; i < k; i++) used += (uint64_t)__builtin_popcount(s[i]);
             }
         } else {                                 /* entries that are not 0 in the FAT */
-            for (uint32_t c = 2; c < f_nclus; c++) {
-                uint8_t *s = load(f_fat + c / 128u);
-                if (!s) return -3;
-                if (le32(s + (c % 128u) * 4u) & 0x0fffffffu) used++;
+            static uint8_t many[16 * 512] __attribute__((aligned(64)));     /* sector by sector: seconds */
+            uint32_t end = (f_nclus + 127u) / 128u;
+            if (flush()) return -3;
+            for (uint32_t fs = 0; fs < end; fs += 16) {
+                uint32_t k = end - fs < 16 ? end - fs : 16;
+                if (bm_sd_read(f_fat + fs, k, many)) return -3;
+                for (uint32_t i = 0; i < k * 128u; i++) {
+                    uint32_t c = fs * 128u + i;
+                    if (c >= 2 && c < f_nclus && (le32(many + i * 4u) & 0x0fffffffu)) used++;
+                }
             }
         }
         f_free = used > n ? 0 : (int64_t)(n - used);
@@ -640,9 +667,39 @@ static int fat_space_nl(uint64_t *total, uint64_t *freeb)
     return 0;
 }
 
+/* FAT32: all clusters of a chain whose links lie in one sector of the FAT at
+   once, then the same sector in the other copy. One by one, the two copies took
+   turns in the cache: two writes for every cluster, more than 20000 (a minute)
+   to clear the version before last away after an update. */
+static void free_fat32(uint32_t c)
+{
+    while (!is_eoc(c) && c < f_nclus) {
+        const uint32_t fs = c / 128u;
+        uint32_t gone[4] = { 0, 0, 0, 0 };
+        for (uint32_t k = 0; k < f_nfats; k++) {
+            uint8_t *s = load(f_fat + k * f_fatsz + fs);
+            if (!s) return;
+            if (!k) {
+                pos_drop();
+                while (!is_eoc(c) && c < f_nclus && c / 128u == fs) {
+                    uint8_t *p = s + (c % 128u) * 4u;
+                    uint32_t nx = le32(p) & 0x0fffffffu;
+                    put32(p, le32(p) & 0xf0000000u);
+                    gone[c % 128u / 32u] |= 1u << (c % 32u);
+                    if (c < f_hint) f_hint = c;
+                    if (f_free >= 0) f_free++;
+                    c = nx;
+                }
+            } else for (uint32_t i = 0; i < 128u; i++)
+                if (gone[i / 32u] >> (i % 32u) & 1u) put32(s + i * 4u, le32(s + i * 4u) & 0xf0000000u);
+            sec_dirty = 1;
+        }
+    }
+}
 static void free_chain(const chain_t *ch)
 {
     uint32_t c = ch->first, i = 0;
+    if (!f_exfat && !ch->contig) { free_fat32(c); return; }
     while (!is_eoc(c) && (!ch->contig || i < ch->nclus)) {
         uint32_t nx = chain_next(ch, c);
         free_one(c);
@@ -1092,6 +1149,38 @@ static int dir_empty(const bm_file_t *dir)
     }
 }
 
+/* v1.98: a folder with nothing left in it but the Mac's own files: nobody can see
+   them, so nobody could delete the folder ("not empty"; the Mac could not replace
+   a game's folder on the share). They go with it. Anything else in there - any
+   other file, any folder - and nothing at all is touched. */
+struct junk_ctx { bm_file_t f; int junk, other; };
+static int junk_cb(const bm_file_t *f, void *v)
+{
+    struct junk_ctx *c = v;
+    if (!mac_junk(f)) { c->other = 1; c->f = *f; return 1; }
+    if (!c->junk++) c->f = *f;
+    return 0;
+}
+static int drop_junk(const bm_file_t *dir)
+{
+    for (;;) {
+        struct junk_ctx c;
+        memset(&c, 0, sizeof c);
+        if (walk_all(dir, junk_cb, &c, 1) < 0) return BM_FAT_E_IO;
+        if (c.other) { kprintf("[BM-FAT] %s: not empty, \"%s\" is in it\n", dir->name, c.f.name); return BM_FAT_E_NOTEMPTY; }
+        if (!c.junk) {
+            if (dir_empty(dir)) return 0;
+            kprintf("[BM-FAT] %s: not empty, a damaged entry is in it\n", dir->name);
+            return BM_FAT_E_NOTEMPTY;
+        }
+        kprintf("[BM-FAT] %s: \"%s\" goes with the folder\n", dir->name, c.f.name);
+        int r = mark_deleted(&c.f);
+        if (r) return r;
+        if (c.f.clus >= 2) { chain_t ch = chain_of_file(&c.f); free_chain(&ch); }
+        if (flush()) return BM_FAT_E_IO;
+    }
+}
+
 static int lookup_in(const bm_file_t *dir, const char *name, bm_file_t *out)
 {
     struct find_ctx c = { name, (int)strlen(name), out, 0 };
@@ -1295,8 +1384,8 @@ static int fat_delete_nl(const char *path)
     if (!f_ok) return BM_FAT_E_IO;
     if (fat_find_nl(path, &f)) return BM_FAT_E_NOTFOUND;
     if (!f.dirent_lba) return BM_FAT_E_TYPE;           /* the root */
-    if (f.is_dir && !dir_empty(&f)) return BM_FAT_E_NOTEMPTY;
-    int r = mark_deleted(&f);
+    int r = f.is_dir && !dir_empty(&f) ? drop_junk(&f) : 0;
+    if (!r) r = mark_deleted(&f);
     if (r) return r;
     if (f.clus >= 2) {
         chain_t ch = f.is_dir ? chain_of_dir(&f) : chain_of_file(&f);
@@ -1411,6 +1500,8 @@ int bm_fat_is_exfat(void) { return f_ok && f_exfat; }
 int bm_fat_find(const char *path, bm_file_t *out) { fat_lock(); int r = fat_find_nl(path, out); fat_unlock(); return r; }
 int bm_fat_list(const char *dir, int (*cb)(const bm_file_t *f, void *ctx), void *ctx)
 { fat_lock(); int r = fat_list_nl(dir, cb, ctx); fat_unlock(); return r; }
+int bm_fat_list_all(const char *dir, int (*cb)(const bm_file_t *f, void *ctx), void *ctx)
+{ fat_lock(); int r = fat_list_all_nl(dir, cb, ctx); fat_unlock(); return r; }
 int bm_fat_list_dir(const bm_file_t *d, int (*cb)(const bm_file_t *f, void *ctx), void *ctx)
 {
     if (!d->is_dir) return -1;

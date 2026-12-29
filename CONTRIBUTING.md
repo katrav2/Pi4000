@@ -13,7 +13,7 @@ Especially helpful are:
 - connected USB devices (for controllers with USB VID:PID, if known);
 - exact steps to reproduce;
 - what you expected and what actually happened;
-- photos, videos or logs (an empty file `amiga/sys/log.txt` switches the log on).
+- photos, videos or logs (F11 → System → Log switches the log on, it is in `amiga/sys/log.txt`).
 
 ## Pull requests
 

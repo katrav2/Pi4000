@@ -38,6 +38,6 @@ several slots (the first card only), sector sizes other than 512 bytes.
 
 ## Something is wrong?
 
-Make an empty `log.txt` in `amiga/sys` and plug the stick in: the log shows
+Switch on F11 → System → Log and plug the stick in: `amiga/sys/log.txt` shows
 lines beginning with `[USB]` – what the stick is, its size, and why it could
 not be mounted.

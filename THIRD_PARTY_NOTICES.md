@@ -22,6 +22,9 @@ Project page: https://astair86.itch.io/aga-storm
 The original licence and copyright notices are kept; the chipset sources carry
 their GPL-2.0-only headers.
 
+The AHI driver `aga-hdmi.audio` 6.3 and its mode file (`image/hdd/tools/ahi`,
+source `tools/ahi`) are Astair86's from AGA-Storm 1.129, GPL-2.0-only, unchanged.
+
 ## PiStorm
 
 PiStorm was created by **Claude Schwarz (`captain-amygdala`)** and developed

@@ -2202,9 +2202,9 @@ enum { OI_SCAN, OI_SHAPE, OI_MASK, OI_LOOK, OI_SIZE, OI_SCALE, OI_BRIGHT, OI_GAM
        OI_AUDIO_OUT, OI_KBJOY,
        OI_NFLOPPY, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_HDINFO, OI_KBINFO, OI_KBTIME, OI_PICLOCK, OI_FLTURBO, OI_HDMIMODE,
        OI_PAD_INFO, OI_PAD_PORT, OI_PAD_FIRE, OI_PAD_FIRE2, OI_PAD_UP, OI_PAD_AUTO, OI_PAD_RATE, OI_KB_AUTO, OI_PAD_HELD, OI_PI_TEMP, OI_STEREO, OI_MOUSE_SPEED, OI_AFILTER, OI_HDFNEW, OI_PI_MHZ, OI_AUDCH, OI_EMURAM, OI_CPUSPEED, OI_CD0, OI_RCTRL,
-       OI_BT_STATE, OI_BT_SCAN, OI_BT_DEV0, OI_BT_DEV1, OI_BT_DEV2, OI_BT_DEV3, OI_BT_PAIRED,
+       OI_BT_ON, OI_BT_STATE, OI_BT_SCAN, OI_BT_DEV0, OI_BT_DEV1, OI_BT_DEV2, OI_BT_DEV3, OI_BT_PAIRED,
        OI_WLAN_ON, OI_WLAN_NET, OI_WLAN_STATE, OI_WLAN_ADDR, OI_WLAN_SMB, OI_WLAN_SMBPW, OI_WLAN_AMIGA, OI_CD0AUTO, OI_PAD_MENU, OI_CHIPSPEED, OI_USB, OI_USBAUTO, OI_FLSOUND, OI_CDMUSIC, OI_FOLLOW, OI_PAD_DEF, OI_PP_SET, OI_PP_SAVE, OI_PP_DEL, OI_QUICK, OI_REALFLP,
-       OI_PAD_CD32, OI_PSEUDO, OI_PSDELAY, OI_Z2RAM, OI_UPDATE, OI_UPDBACK,
+       OI_PAD_CD32, OI_PSEUDO, OI_PSDELAY, OI_Z2RAM, OI_UPDATE, OI_LOG, OI_FAKEID,
        OI_PS_DEV, OI_PS_ALL, OI_PS_UP, OI_PS_DOWN, OI_PS_LEFT, OI_PS_RIGHT, OI_PS_S, OI_PS_E, OI_PS_W, OI_PS_N,
        OI_PS_L1, OI_PS_R1, OI_PS_L2, OI_PS_R2, OI_PS_L3, OI_PS_R3, OI_PS_SELECT, OI_PS_START, OI_PS_HOME, OI_PS_RESET,
        OI_ACT_SAVE, OI_ACT_DEFAULT, OI_ACT_RESTART, OI_ACT_OFF, OI_HELP,
@@ -2219,9 +2219,9 @@ static const char *const osd_label[OI_N] = {
     "Sound output", "Keyboard joystick",
     "Floppy drives", "DH0", "DH1", "DH2", "DH3", "Driver", "Keyboard info", "Times (ms)", "Pi clock", "Floppy turbo", "HDMI output",
     "Controller", "Amiga port", "Fire", "Fire 2", "Jump", "Autofire", "Autofire rate", "Keyboard autofire", "Buttons held", "Temperature", "Stereo", "Mouse speed", "Audio filter", "New hard disk", "Clock (measured)", "Sound channels", "Emu68 RAM", "CPU speed", "CD0", "Right Ctrl",
-    "Bluetooth", "Search controllers", "Found 1", "Found 2", "Found 3", "Found 4", "Paired",
+    "Bluetooth", "Status", "Search controllers", "Found 1", "Found 2", "Found 3", "Found 4", "Paired",
     "WLAN", "Network", "Status", "File page", "Share", "Share password", "Amiga in network", "CD0 automatic", "Menu button", "Chip RAM speed", "USB stick", "USB automatic", "Floppy sounds", "CD music", "Smooth scrolling", "Set to default", "My setup", "Save setup as", "Delete my setup", "Quick start", "Real floppy",
-    "CD32 pad", "Pseudo stereo", "Stereo delay", "Fast RAM", "Pi4000 update", "Version before",
+    "CD32 pad", "Pseudo stereo", "Stereo delay", "Fast RAM", "Pi4000 update", "Log", "Fake identity",
     "Device", "Assign all", "Up", "Down", "Left", "Right", "Cross / A", "Circle / B", "Square / X", "Triangle / Y",
     "L1", "R1", "L2", "R2", "L3 (stick)", "R3 (stick)", "Select", "Start", "Home / PS", "Remove setup",
     "Save", "Defaults", "Restart", "Power off", "Help",
@@ -2237,9 +2237,9 @@ static const char *const osd_label_de[OI_N] = {
     "Ton-Ausgang", "Tastatur-Joystick",
     "Diskettenlaufwerke", "DH0", "DH1", "DH2", "DH3", "Treiber", "Tastatur-Info", "Zeiten (ms)", "Pi-Takt", "Disketten-Turbo", "HDMI-Ausgabe",
     "Controller", "Amiga-Port", "Feuer", "Feuer 2", "Springen", "Dauerfeuer", "Dauerfeuer-Rate", "Tastatur-Dauerfeuer", "Gedrueckt", "Temperatur", "Stereo", "Maus-Tempo", "Audiofilter", "Neue Festplatte", "Takt (gemessen)", "Tonkanaele", "Emu68-RAM", "CPU-Tempo", "CD0", "Rechte Strg",
-    "Bluetooth", "Controller suchen", "Gefunden 1", "Gefunden 2", "Gefunden 3", "Gefunden 4", "Gekoppelt",
+    "Bluetooth", "Status", "Controller suchen", "Gefunden 1", "Gefunden 2", "Gefunden 3", "Gefunden 4", "Gekoppelt",
     "WLAN", "Netzwerk", "Status", "Dateiseite", "Freigabe", "Freigabe-Passwort", "Amiga im Netz", "CD0 automatisch", "Menue-Taste", "Chip-RAM-Tempo", "USB-Stick", "USB automatisch", "Floppy-Geraeusche", "CD-Musik", "Ruhiges Scrollen", "Standard setzen", "Mein Setup", "Setup speichern", "Mein Setup weg", "Schnellstart", "Echtes Laufwerk",
-    "CD32-Pad", "Pseudo-Stereo", "Stereo-Verzoeg.", "Fast-RAM", "Pi4000-Update", "Vorige Version",
+    "CD32-Pad", "Pseudo-Stereo", "Stereo-Verzoeg.", "Fast-RAM", "Pi4000-Update", "Log", "Fake-Kennung",
     "Geraet", "Alle zuweisen", "Hoch", "Runter", "Links", "Rechts", "Kreuz / A", "Kreis / B", "Quadrat / X", "Dreieck / Y",
     "L1", "R1", "L2", "R2", "L3 (Stick)", "R3 (Stick)", "Select", "Start", "Home / PS", "Setup loeschen",
     "Speichern", "Standard", "Neustart", "Ausschalten", "Hilfe",
@@ -2255,7 +2255,7 @@ static const uint8_t osd_list_system[] = { OI_KICK, OI_CPU, OI_CPUSPEED, OI_CHIP
 #ifndef AGA_PI5
                                            OI_QUICK,
 #endif
-                                           OI_AMIGA_RESET, OI_UPDATE, OI_UPDBACK };
+                                           OI_FAKEID, OI_AMIGA_RESET, OI_LOG, OI_UPDATE };
 /* like BMCA's "Controller": what each pad button does, autofire, keys */
 /* v1.76: the same rows for every controller. The other buttons (green, yellow,
    shoulders, Start, Select, Home) go by their names (pm_rows): which one is
@@ -2375,6 +2375,7 @@ static const uint8_t *osd_bt_rows(int *n)
 {
     extern int bm_bt_found(void), bm_bt_scanning(void);
     int k = 0;
+    osd_list_bt[k++] = OI_BT_ON;                   /* v1.98 */
     osd_list_bt[k++] = OI_BT_STATE;
     osd_list_bt[k++] = OI_BT_SCAN;
     if (!bm_bt_scanning()) {
@@ -2950,6 +2951,7 @@ static void osd_value_text(int item, char *buf)
     }
     case OI_WLAN_SMBPW: { extern const char *bm_net_smb_password(void); s = bm_net_smb_password(); break; }
     case OI_CD0AUTO: { extern volatile int bm_cd_auto; s = bm_cd_auto ? (osd_en() ? "On" : "An") : (osd_en() ? "Off" : "Aus"); break; }
+    case OI_LOG: { extern int bm_osd_log(void); s = bm_osd_log() ? (osd_en() ? "On" : "An") : (osd_en() ? "Off" : "Aus"); break; }   /* v1.94 (bm_log.c) */
     case OI_USBAUTO: { s = bm_usb_auto ? (osd_en() ? "On" : "An") : (osd_en() ? "Off" : "Aus"); break; }
     case OI_USB: {                                       /* v1.57: "MYSTICK: eject", "7,5 GB: mount" */
         int st = bm_usbd_state(), en = osd_en();
@@ -3074,14 +3076,6 @@ static void osd_value_text(int item, char *buf)
         s = item == OI_PP_SAVE ? "Enter" : bm_pp_current() < 0 ? "-" : osd_confirm == OI_PP_DEL ? (osd_en() ? "Enter = yes" : "Enter = ja") : "Enter";
         break;
     }
-    case OI_UPDBACK: {   /* v1.94: "v1.93: put back", without WLAN too */
-        char *p = buf;
-        if (!bm_upd_previous()[0]) { s = osd_en() ? "None on the card" : "Keine auf der Karte"; break; }
-        *p++ = 'v';
-        for (const char *t = bm_upd_previous(); *t; ) *p++ = *t++;
-        for (const char *t = osd_en() ? ": put back" : ": zurueckholen"; *t; ) *p++ = *t++;
-        *p = 0; return;
-    }
     case OI_UPDATE: {    /* v1.94 (bm_update.c) */
         int st = bm_upd_state();
         if (st == BM_UPD_NEW || st == BM_UPD_FULL) {
@@ -3091,6 +3085,12 @@ static void osd_value_text(int item, char *buf)
             *p = 0; return;
         }
         s = st == BM_UPD_NONE ? (osd_en() ? "Newest version" : "Neueste Version") : (osd_en() ? "Enter: look for one" : "Enter: suchen");
+        break;
+    }
+    case OI_FAKEID: {    /* what Amiga software takes Pi4000 for (boards/frf_fakeid.c) */
+        int on = bm_osd_fakeid();
+        s = !bm_osd_fakeid_changed() ? (on ? "UAE" : osd_en() ? "Off" : "Aus")
+          : on ? (osd_en() ? "UAE (restart)" : "UAE (Neustart)") : (osd_en() ? "Off (restart)" : "Aus (Neustart)");
         break;
     }
     case OI_QUICK: {     /* v1.77 (bm_quick.h) */
@@ -3139,6 +3139,7 @@ static void osd_value_text(int item, char *buf)
         *p = 0;
         return;
     }
+    case OI_BT_ON: { extern volatile int bm_bt_enable; s = bm_bt_enable ? (osd_en() ? "On" : "An") : (osd_en() ? "Off" : "Aus"); break; }
     case OI_BT_STATE: { extern void bm_bt_status(char *o, int en); bm_bt_status(buf, osd_en()); return; }
     case OI_BT_SCAN: {
         extern int bm_bt_ready(void), bm_bt_scanning(void), bm_bt_scan_left(void);
@@ -3453,6 +3454,7 @@ static void osd_change(int item, int dir)
     case OI_VIDEO:   bm_osd_ntsc_set(!bm_osd_ntsc()); return;
     case OI_CHIPRAM: bm_osd_chip_step(dir); return;
     case OI_Z2RAM:   bm_osd_z2_step(dir); return;
+    case OI_FAKEID:  bm_osd_fakeid_step(dir); return;
     case OI_FASTRAM: case OI_EMURAM: return;    /* Pi4000: only shown - always the most */
     case OI_LANG:    bm_osd_lang_set(!bm_osd_lang_en()); return;
     case OI_AUDIO_OUT: {   /* v1.22: HDMI, Klinke, USB - USB only with a USB sound device there */
@@ -3511,10 +3513,12 @@ static void osd_change(int item, int dir)
     case OI_AFILTER: bm_osd_afilter_set((bm_osd_afilter() + 3 + dir) % 3); return;
     case OI_AUDCH: osd_audch = (osd_audch + 9 + dir) % 9; osd_audch_apply(); return;
     case OI_BT_STATE: return;
+    case OI_BT_ON: { extern volatile int bm_bt_enable; extern void bm_osd_bt_set(int); bm_osd_bt_set(!bm_bt_enable); return; }   /* v1.98: right away, noted at once */
     case OI_WLAN_ON: bm_wlan_cfg_set_on(!bm_wlan_cfg_on()); return;
     case OI_WLAN_NET: case OI_WLAN_STATE: case OI_WLAN_ADDR: case OI_WLAN_SMB: case OI_WLAN_SMBPW: return;
     case OI_WLAN_AMIGA: { extern volatile int bm_anet_lan; bm_anet_lan = !bm_anet_lan; return; }
     case OI_CD0AUTO: { extern volatile int bm_cd_auto; bm_cd_auto = !bm_cd_auto; return; }   /* at the next start */
+    case OI_LOG: { extern int bm_osd_log(void); extern void bm_osd_log_set(int); bm_osd_log_set(!bm_osd_log()); return; }   /* v1.94: right away, noted at once */
     case OI_USBAUTO: bm_usb_auto = !bm_usb_auto; return;                 /* v1.57: right away */
     case OI_USB: {                                                       /* v1.57: mount / eject */
         int st = bm_usbd_state();
@@ -3665,11 +3669,31 @@ static void toast(const char *a, const char *b)
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
     toast_until = t + 3 * f;                                    /* 3 s */
 }
+#include "bm_trouble.h"
+volatile uint32_t bm_core2_beat, bm_core2_step;   /* start.c: core 2's rounds, and where it is */
+static void trouble_toast(uint64_t t)
+{
+    extern volatile uint32_t bm_sd_ev, bm_sd_lba, bm_sd_wr, bm_sd_busy;
+    extern volatile int bm_sd_rc, bm_sd_gone;
+    static struct bm_trouble tr;
+    static uint64_t next;
+    if (t < next) return;                                       /* four times a second */
+    uint64_t f, m = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(m));
+    if (((m >> (m & 0xff ? 0 : 8)) & 3) != 3) return;          /* core 3 alone: it has nothing to do with the card */
+    next = t + f / 4;
+    char s[64];
+    if (!trouble_look(&tr, t, f, osd_en(), bm_sd_ev, bm_sd_rc, bm_sd_gone, bm_sd_lba, bm_sd_wr, bm_sd_busy, bm_core2_beat, bm_core2_step, s)) return;
+    if (strcmp(s, toast_text)) toast(s, 0);
+    toast_until = t + (bm_sd_busy ? 1 : 10) * f;
+}
 static int toast_on(void)
 {
-    if (!toast_until) return 0;
     uint64_t t;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+    trouble_toast(t);
+    if (!toast_until) return 0;
     if (t < toast_until) return 1;
     toast_until = 0;
     return 0;
@@ -3760,7 +3784,7 @@ static void flp_enter(void)
         toast(df[flp_drive], bm_flp_drive_name(flp_drive));
         return;
     }
-    flp_msg = rc == -2 ? -2 : rc == -20 ? -20 : -1;
+    flp_msg = rc == -2 ? -2 : rc == -20 ? -20 : rc == -5 ? -5 : -1;
 }
 static void flp_back(void)
 {
@@ -3828,17 +3852,11 @@ static void osd_disp_apply_once(void)
 /* ---- v1.94: F11 > System > Pi4000 update (bm_update.c does it) -------------- */
 static int upd_sel;                 /* the chosen button: 0 left, 1 right */
 static int upd_top;                 /* first shown row of the list */
-static int upd_sure;                /* the version before: asked "really?" */
 static void upd_open(void)
 {
     int st = bm_upd_state();
-    osd_direct = 9; upd_top = 0; upd_sure = 0; upd_sel = 0;
+    osd_direct = 9; upd_top = 0; upd_sel = 0;
     if (st != BM_UPD_NEW && st != BM_UPD_FULL) bm_upd_ask_check();
-}
-static void upd_open_back(void)
-{
-    if (!bm_upd_previous()[0]) return;
-    osd_direct = 9; upd_sel = 0; upd_sure = 1;
 }
 /* the buttons of the window as it is now; "" = none */
 static void upd_buttons(const char **a, const char **b)
@@ -3847,7 +3865,6 @@ static void upd_buttons(const char **a, const char **b)
     *a = *b = "";
     if (st == BM_UPD_DONE) { *a = en ? "Yes" : "Ja"; return; }
     if (bm_upd_busy()) return;
-    if (upd_sure) { *a = en ? "No" : "Nein"; *b = en ? "Yes" : "Ja"; return; }
     *a = en ? "Back" : "Zurueck";
     if (st == BM_UPD_NEW) *b = en ? "Install" : "Installieren";
     else if (st == BM_UPD_FAILED) *b = en ? "Try again" : "Nochmal";
@@ -3855,7 +3872,6 @@ static void upd_buttons(const char **a, const char **b)
 static void upd_back(void)
 {
     if (bm_upd_busy()) return;
-    upd_sure = 0;
     osd_direct = 0;
 }
 static void upd_enter(void)
@@ -3866,7 +3882,6 @@ static void upd_enter(void)
     if (st == BM_UPD_DONE) { bm_upd_ask_restart(); return; }
     if (bm_upd_busy() || !a[0]) return;
     if (!upd_sel || !b[0]) { upd_back(); return; }
-    if (upd_sure) { upd_sure = 0; bm_upd_ask_back(); return; }
     upd_sel = 0;
     if (st == BM_UPD_NEW) bm_upd_ask_start();
     else if (st == BM_UPD_FAILED) bm_upd_ask_check();
@@ -3918,15 +3933,7 @@ static void upd_draw(const struct osd_fb *f)
     *p++ = 'v'; for (const char *t = bm_upd_version(); *t; ) *p++ = *t++;
     const char *m = "", *m2 = "";
 
-    if (upd_sure && !bm_upd_busy()) {
-        p = v; for (const char *t = en ? "Put v" : "Wirklich zurueck zu v"; *t; ) *p++ = *t++;
-        for (const char *t = bm_upd_previous(); *t; ) *p++ = *t++;
-        for (const char *t = en ? " back - really?" : "?"; *t; ) *p++ = *t++;
-        *p = 0;
-        osd_text(f, tx, ly, v, white);
-        osd_text(f, tx, ly + 2 * rh, en ? "Your files and settings stay as they are." : "Dateien und Einstellungen bleiben, wie sie sind.", dim);
-        osd_text(f, tx, ly + 3 * rh, en ? "Save your work on the Amiga first." : "Vorher die Arbeit am Amiga speichern.", dim);
-    } else if (st == BM_UPD_NEW || st == BM_UPD_FULL) {
+    if (st == BM_UPD_NEW || st == BM_UPD_FULL) {
         for (const char *t = en ? " is there. What is new since v" BM_VERSION ":" : " ist da. Neu seit v" BM_VERSION ":"; *t; ) *p++ = *t++;
         *p = 0;
         osd_text(f, tx, ly, v, white);
@@ -3965,7 +3972,6 @@ static void upd_draw(const struct osd_fb *f)
         if (upd_top + rows < all) osd_text(f, x + w - 2 * cw, ly + (rows - 1) * rh, "v", orange);
     } else if (bm_upd_busy()) {
         *p = 0;
-        const int going_back = bm_upd_going_back();
         ly += rh;
         if (st == BM_UPD_DONE) {
             for (const char *t = en ? " is installed." : " ist installiert."; *t; ) *p++ = *t++;
@@ -3976,7 +3982,7 @@ static void upd_draw(const struct osd_fb *f)
         } else {
             m = st == BM_UPD_QUIET ? (en ? "The Amiga finishes writing ..." : "Der Amiga schreibt noch zu Ende ...")
               : st == BM_UPD_LOAD ? (en ? "1/2  Downloading" : "1/2  Herunterladen")
-              : going_back ? (en ? "Putting it back" : "Wird zurueckgeholt") : (en ? "2/2  Installing" : "2/2  Installieren");
+              : (en ? "2/2  Installing" : "2/2  Installieren");
             osd_text(f, tx, ly, v, white);
             osd_text(f, tx, ly + 2 * rh, m, white);
             const int pc = st == BM_UPD_QUIET ? 0 : bm_upd_percent(), bw = w - 4 * cw, by = ly + 3 * rh + 4;
@@ -4135,7 +4141,6 @@ static void osd_enter(void)
     if (it == OI_PAD_INFO || it == OI_PAD_HELD || it == OI_PI_TEMP || it == OI_PI_MHZ || it == OI_FASTRAM || it == OI_EMURAM) return;
     if (it == OI_HDFNEW) { bm_osd_hdfnew_start(); return; }
     if (it == OI_UPDATE) { upd_open(); return; }
-    if (it == OI_UPDBACK) { upd_open_back(); return; }
     if (it == OI_WLAN_NET) { wlan_open_list(); return; }
     if (it == OI_WLAN_STATE || it == OI_WLAN_ADDR || it == OI_WLAN_SMB || it == OI_WLAN_SMBPW) return;
     if (it == OI_DISPLAY_DETAIL) aga_video_set_look(osd_value(OI_DISPLAY_DETAIL) ? 2 : 0);
@@ -4789,6 +4794,7 @@ static void flp_draw(const struct osd_fb *f)
         flp_msg == -20? (en ? "SD card busy - press F12 again" : "SD-Karte belegt - F12 nochmal") :
         flp_msg == -1 ? (en ? "Could not read the image" : "Image konnte nicht gelesen werden") :
         flp_msg == -6 ? (en ? "A real drive: change the disk by hand" : "Echtes Laufwerk: Diskette von Hand wechseln") :
+        flp_msg == -5 ? (en ? "Not enough memory - eject a disk" : "Speicher reicht nicht - Disk auswerfen") :
         flp_msg == -3 ? (en ? "Could not save" : "Konnte nicht speichern") :
         NULL;
     int yb = y + h - ch - ch / 2;
@@ -5243,7 +5249,10 @@ static void osd_draw(const struct osd_fb *f)
         int lab = 0;
         for (int r = 0; r < n; r++) { int l = osd_len(osd_lbl(rows[r])); if (l > lab) lab = l; }
         lab += 2;
-        int vis = (y_bot - 4 - y_list) / rh;
+        /* v1.94: a line before what belongs to the update */
+        int part = -1, pgap = 0;
+        for (int r = 1; r < n; r++) if (rows[r] == OI_UPDATE) { part = r; pgap = ch - 4; }
+        int vis = (y_bot - 4 - y_list - pgap) / rh;
         if (vis < 3) vis = 3;
         int cur = osd_level ? osd_row : 0;
         int first = cur >= vis ? cur - vis + 1 : 0;
@@ -5254,6 +5263,10 @@ static void osd_draw(const struct osd_fb *f)
         for (int r = first; r < n && r < first + vis; r++) {
             int it = rows[r];
             int ly = y_list + (r - first) * rh;
+            if (part > first && r >= part) {
+                ly += pgap;
+                if (r == part) osd_fill(f, xr, ly - pgap / 2 - 2, x + w - cw - xr, 1, dim);
+            }
             int sel = osd_level && r == osd_row;
             if (sel) osd_fill(f, xr - cw / 2, ly - 1, x + w - cw / 2 - (xr - cw / 2), ch, white);
             osd_text(f, xr, ly, osd_lbl(it), osd_pad_grey(it) ? (sel ? 0xFF8090A8u : 0xFF90A8C8u) : sel ? sel_fg : dim);
@@ -5262,7 +5275,7 @@ static void osd_draw(const struct osd_fb *f)
             if (v[0]) {
                 /* v1.10: values the menu only shows (temperature, clock, CPU,
                    Fast RAM, ...) greyed and without the < > */
-                int ro = it == OI_PAD_DEF || it == OI_PP_SAVE || it == OI_PP_DEL || (it == OI_PP_SET && !bm_pp_count()) || it == OI_CPU || it == OI_FASTRAM || it == OI_EMURAM || it == OI_UPDATE || it == OI_UPDBACK || it == OI_HDINFO || it == OI_KBINFO ||
+                int ro = it == OI_PAD_DEF || it == OI_PP_SAVE || it == OI_PP_DEL || (it == OI_PP_SET && !bm_pp_count()) || it == OI_CPU || it == OI_FASTRAM || it == OI_EMURAM || it == OI_UPDATE || it == OI_HDINFO || it == OI_KBINFO ||
                          it == OI_KBTIME || it == OI_PAD_INFO || it == OI_PAD_HELD || it == OI_PI_TEMP || it == OI_PS_DEV || it == OI_PS_ALL || it == OI_PS_RESET ||
                          it == OI_PI_MHZ || it == OI_BT_STATE || it == OI_WLAN_NET || it == OI_WLAN_STATE || it == OI_WLAN_ADDR ||
                          it == OI_WLAN_SMB || it == OI_WLAN_SMBPW || osd_pad_grey(it) ||
@@ -5295,6 +5308,11 @@ static void osd_draw(const struct osd_fb *f)
                      !ps_all ? (en ? "Press it on the controller   Esc stop" : "Taste am Controller druecken   Esc abbrechen")
                              : (en ? "Press it on the controller   Enter: has none   Esc stop"
                                    : "Taste am Controller druecken   Enter: gibt es nicht   Esc Abbruch"), orange);
+            return;
+        }
+        if (it == OI_LOG) {                      /* v1.94: where it is */
+            osd_text(f, x + cw, y_bot + ch / 2,
+                     en ? "Drive PI4000: amiga/sys/log.txt - no Save needed" : "Laufwerk PI4000: amiga/sys/log.txt - ohne Speichern", orange);
             return;
         }
         if (it == OI_USB || it == OI_USBAUTO) {
@@ -6303,11 +6321,30 @@ static void shot_rtg_line(volatile struct bmhd_rtg *r, uint32_t y, uint8_t *q)
         q[0] = (uint8_t)R; q[1] = (uint8_t)G; q[2] = (uint8_t)B;
     }
 }
+/* one line of the Amiga's own screen as RGB, from the last whole frame; the
+   part of it and its size are those of aga_shot_grab (shot_*) */
+static int shot_rtg, shot_w, shot_h, shot_cx, shot_cy;
+static void shot_aga_line(int y, uint8_t *q)
+{
+    const uint32_t *row = last_woven
+        ? (const uint32_t *)(fb_va + (uintptr_t)(2 * shot_cy + y) * AGA_OUT_W * 4)
+        : (const uint32_t *)(fb_va + (uintptr_t)last_page * FB_BYTES + (uintptr_t)(shot_cy + y / 2) * AGA_OUT_W * 4);
+    for (int x = 0; x < shot_w; x++, q += 3) {
+        uint32_t v = row[shot_cx + x];               /* 0xAARRGGBB as the core writes it */
+        q[0] = (uint8_t)(v >> 16); q[1] = (uint8_t)(v >> 8); q[2] = (uint8_t)v;
+    }
+}
 /* v1.45 (issue #16): an RTG screen too big to copy whole (1920x1080 = 6 MB:
    the kernel's memory had no room for it next to the PNG) is read line by
-   line while the PNG is written. 1 = a line came, 0 = no RTG screen now */
-int aga_shot_rtg_line(int y, uint8_t *q)
+   line while the PNG is written, and so is the Amiga's own screen when there
+   is no room for its 1.3 MB. 1 = a line came, 0 = no RTG screen now */
+int aga_shot_line(int y, uint8_t *q)
 {
+    if (!shot_rtg) {
+        if (y < 0 || y >= shot_h) return 0;
+        shot_aga_line(y, q);
+        return 1;
+    }
     volatile struct bmhd_rtg *r = bm_hd_rtg();
     if (!r || !rtg_shown || y < 0 || (uint32_t)y >= r->height) return 0;
     shot_rtg_line(r, (uint32_t)y, q);
@@ -6323,30 +6360,23 @@ int aga_shot_grab(uint8_t **out, int *ow, int *oh)
         uint32_t w = r->width, h = r->height;
         if (!w || !h || w > 4096 || h > 4096) return -1;
         *ow = (int)w; *oh = (int)h;
+        shot_rtg = 1;
         uint8_t *d = tlsf_malloc(tlsf, w * h * 3u);
-        if (!d) { *out = 0; return 1; }           /* too big: line by line (aga_shot_rtg_line) */
+        if (!d) { *out = 0; return 1; }           /* too big: line by line (aga_shot_line) */
         for (uint32_t y = 0; y < h; y++) shot_rtg_line(r, y, d + y * w * 3u);
         *out = d;
         return 0;
     }
     if (!video_ok) return -1;
-    int w = (int)crop_w, h = (int)crop_h, woven = last_woven;
+    int w = (int)crop_w, h = (int)crop_h;
     int cx = (int)crop_x, cy = (int)crop_y;
     if (w <= 0 || h <= 0 || cx + w > AGA_OUT_W || cy + h > AGA_OUT_H) { cx = cy = 0; w = AGA_OUT_W; h = AGA_OUT_H; }
-    int oh2 = 2 * h;
-    uint8_t *d = tlsf_malloc(tlsf, (size_t)w * oh2 * 3u);
-    if (!d) return -2;
-    for (int y = 0; y < oh2; y++) {
-        const uint32_t *row = woven
-            ? (const uint32_t *)(fb_va + (uintptr_t)(2 * cy + y) * AGA_OUT_W * 4)
-            : (const uint32_t *)(fb_va + (uintptr_t)last_page * FB_BYTES + (uintptr_t)(cy + y / 2) * AGA_OUT_W * 4);
-        uint8_t *q = d + (size_t)y * w * 3u;
-        for (int x = 0; x < w; x++, q += 3) {
-            uint32_t v = row[cx + x];                    /* 0xAARRGGBB as the core writes it */
-            q[0] = (uint8_t)(v >> 16); q[1] = (uint8_t)(v >> 8); q[2] = (uint8_t)v;
-        }
-    }
-    *out = d; *ow = w; *oh = oh2;
+    shot_rtg = 0; shot_w = w; shot_h = 2 * h; shot_cx = cx; shot_cy = cy;
+    *ow = w; *oh = shot_h;
+    uint8_t *d = tlsf_malloc(tlsf, (size_t)w * (size_t)shot_h * 3u);
+    *out = d;
+    if (!d) return 1;                             /* no room: line by line */
+    for (int y = 0; y < shot_h; y++) shot_aga_line(y, d + (size_t)y * (size_t)w * 3u);
     return 0;
 }
 

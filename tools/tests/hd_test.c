@@ -43,7 +43,8 @@ static const char *cur_what = "";
 
 static void on_alarm(int s) { (void)s; printf("HANG in request %lu (%s)\n", nreq, cur_what); fflush(stdout); _exit(3); }
 
-static int32_t req(uint32_t cmd, uint32_t unit, uint32_t lba, uint32_t count, uint32_t arg, const char *name)
+static uint32_t holding[64]; static int nholding, sweeps;      /* v1.98: what the Amiga would hold: the folders on the way down */
+static int32_t req1(uint32_t cmd, uint32_t unit, uint32_t lba, uint32_t count, uint32_t arg, const char *name)
 {
     pg->cmd = cmd; pg->unit = unit; pg->lba = lba; pg->count = count; pg->arg = arg;
     if (name) { size_t n = strlen(name); memcpy((void *)pg->data, name, n + 1); }
@@ -57,6 +58,20 @@ static int32_t req(uint32_t cmd, uint32_t unit, uint32_t lba, uint32_t count, ui
     return (int32_t)pg->result;
 }
 
+/* as fs_call_in() of tools/bmhd/bmhd.c: no key left, so the Amiga says which it holds */
+static int32_t req(uint32_t cmd, uint32_t unit, uint32_t lba, uint32_t count, uint32_t arg, const char *name)
+{
+    int32_t r = req1(cmd, unit, lba, count, arg, name);
+    if (r != -103 || getenv("HD_NOKEEP")) return r;
+    sweeps++;
+    for (int i = 0; i < nholding; i += 3) {
+        int n = nholding - i < 3 ? nholding - i : 3;
+        memcpy((void *)pg->data, holding + i, n * 4u);
+        if (req1(BMHD_FS_KEEP, unit, i == 0, (uint32_t)n, i + 3 >= nholding, NULL) < 0) printf("keep failed\n");
+    }
+    return req1(cmd, unit, lba, count, arg, name);
+}
+
 static unsigned long nfiles, ndirs, nbytes;
 static uint8_t rbuf[BMHD_BUF];
 
@@ -64,6 +79,7 @@ static void walk(uint32_t unit, uint32_t key, const char *path, int depth)
 {
     struct { char name[108]; uint32_t type, size; } ents[1200];
     int n = 0;
+    holding[nholding++] = key;
     for (uint32_t i = 0;; i++) {
         cur_what = path;
         int32_t r = req(BMHD_FS_NEXT, unit, key, i, 0, NULL);
@@ -93,6 +109,7 @@ static void walk(uint32_t unit, uint32_t key, const char *path, int depth)
             }
         }
     }
+    nholding--;
 }
 
 static uint8_t fillbuf[1 << 20];
@@ -242,7 +259,7 @@ int main(int argc, char **argv)
         printf("unit %u: folder %s (%s:) root key %d\n", un, (const char *)ui->dosname, (const char *)ui->volname, root);
         nfiles = ndirs = nbytes = 0;
         walk(un, (uint32_t)root, (const char *)ui->volname, 0);
-        printf("  %lu dirs, %lu files, %lu bytes, %lu requests\n", ndirs, nfiles, nbytes, nreq);
+        printf("  %lu dirs, %lu files, %lu bytes, %lu requests, list made free %d times\n", ndirs, nfiles, nbytes, nreq, sweeps);
         if (getenv("HD_ASSIGN")) {                   /* v1.38: names as DOS sends them through assigns */
             int32_t c = req(BMHD_FS_LOOKUP, un, (uint32_t)root, 0, 0, "C");
             int32_t s = req(BMHD_FS_LOOKUP, un, (uint32_t)root, 0, 0, "S");

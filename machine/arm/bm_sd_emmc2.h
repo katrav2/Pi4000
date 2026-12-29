@@ -81,6 +81,25 @@ static void delay_us(uint32_t us)
     while (now_us() < end) {}
 }
 
+/* v1.95 (issue #66): waiting for the card, core 2 fetches what comes in over
+   WLAN meanwhile (bm_wlan.c; frames are only put aside there, nothing uses the
+   card). The controller holds the clock while nobody feeds it, so the transfer
+   does not mind. Returns the time it took: it counts neither as the card's nor
+   against its time limits. */
+static uint64_t s_away;                          /* of the current command, us */
+#ifndef BM_SD_MEANWHILE
+extern void bm_wlan_meanwhile(void) __attribute__((weak));
+#define BM_SD_MEANWHILE() do { if (bm_wlan_meanwhile) bm_wlan_meanwhile(); } while (0)
+#endif
+static uint64_t meanwhile(void)
+{
+    uint64_t t = now_us();
+    BM_SD_MEANWHILE();
+    t = now_us() - t;
+    s_away += t;
+    return t;
+}
+
 static int set_clock(uint32_t hz)
 {
     uint32_t c1 = erd(E_CONTROL1);
@@ -139,13 +158,20 @@ static int wait_tran(void)
 {
     uint64_t t0 = now_us();
     uint64_t heard = t0;
+    s_state = -1;
     for (;;) {
         if (cmd(13, s_rca << 16, R_48 | F_CRC | F_INDEX, 0) == 0) {
-            if (((erd(E_RESP0) >> 9) & 0xf) == 4) return 0;
             heard = now_us();
+            s_state = (int)((erd(E_RESP0) >> 9) & 0xf);
+            if (s_state == 4) { busy_over(heard - t0, 1); return 0; }
         }
-        if (now_us() - t0 > SD_BUSY_US || now_us() - heard > 1000000) return -1;    /* busy for too long, or silent */
-        delay_us(100);
+        uint64_t us = now_us() - t0;
+        /* v1.97: only a card that writes gets the minute; other states had five seconds, as before */
+        if (us > (s_state == 7 ? SD_BUSY_US : 5000000u) || now_us() - heard > 1000000) { busy_over(us, 0); return -1; }    /* busy for too long, or silent */
+        busy_note(us);
+        uint64_t w = s_ready ? meanwhile() : 0;
+        t0 += w; heard += w;
+        if (w < 100) delay_us(100 - (uint32_t)w);
     }
 }
 
@@ -295,6 +321,7 @@ static int xfer_multi(uint32_t lba, uint32_t count, uint8_t *buf, int is_read)
             if (i & INT_ERROR) return -5;
             if (i & want) { ewr(E_INTERRUPT, want); break; }
             if (now_us() - t0 > 2000000) return -6;      /* a card may stay busy between blocks */
+            t0 += meanwhile();
         }
         uint32_t *p = aligned ? (uint32_t *)(void *)d : tmp;
         for (int n = 0; n < 128; n++) {
@@ -310,6 +337,7 @@ static int xfer_multi(uint32_t lba, uint32_t count, uint8_t *buf, int is_read)
         if (i & INT_ERROR) return -7;
         if (i & INT_DATA_DONE) { ewr(E_INTERRUPT, INT_DATA_DONE); break; }
         if (now_us() - t0 > 3000000) return -8;
+        t0 += meanwhile();
     }
     if (!is_read && wait_tran()) return -9;
     return 0;

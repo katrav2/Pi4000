@@ -500,6 +500,24 @@ static int ieq_str(const char *a, const char *b)
     for (; *a && *b; a++, b++) if (lc(*a) != lc(*b)) return 0;
     return !*a && !*b;
 }
+static uint32_t obj_scan;           /* where the last free slot was */
+/* 1: no slot for another object. v1.98 (issue #65): asked before something is
+   made on the card. Every file and folder the Amiga has touched has a key, and
+   until v1.97 none went back before a restart: after 8192 of them - a list made
+   of a few thousand WHDLoad games - everything else answered "not enough
+   memory". Now the Amiga's side says which keys it still holds (fs_keep).
+   Each drive does that for its own keys only, so each has its share: one that
+   filled the list would leave the others none. What it really holds may be more. */
+#define OBJ_SHARE (OBJ_MAX / (BMHD_UNITS + 1) - 32)
+static uint32_t obj_n[BMHD_UNITS + 1], obj_held[BMHD_UNITS + 1];       /* keys of each drive; held at the last look */
+static void obj_free(struct obj *o) { o->path[0] = 0; if (obj_n[o->unit]) obj_n[o->unit]--; }
+static int obj_full(int unit)
+{
+    if (obj_n[unit] >= obj_held[unit] + OBJ_SHARE) return 1;
+    if (nobj < OBJ_MAX) return 0;
+    for (uint32_t i = 0; i < OBJ_MAX; i++) if (!objs[(obj_scan + i) % OBJ_MAX].path[0]) return 0;
+    return 1;
+}
 static uint32_t obj_get(int unit, const char *path, int isdir, uint32_t size)
 {
     if (!objs) {
@@ -515,16 +533,16 @@ static uint32_t obj_get(int unit, const char *path, int isdir, uint32_t size)
             objs[k - 1].size = size; objs[k - 1].isdir = (uint8_t)isdir;
             return k;
         }
-    if (strlen(path) >= OBJ_PATH) return 0;
+    if (strlen(path) >= OBJ_PATH || obj_n[unit] >= obj_held[unit] + OBJ_SHARE) return 0;
     uint32_t k;
     if (nobj < OBJ_MAX) k = ++nobj;
     else {                                       /* full: take the slot of something deleted */
-        static uint32_t scan;
-        for (k = 0; k < OBJ_MAX; k++) { scan = scan % OBJ_MAX + 1; if (!objs[scan - 1].path[0]) break; }
+        for (k = 0; k < OBJ_MAX; k++) { obj_scan = obj_scan % OBJ_MAX + 1; if (!objs[obj_scan - 1].path[0]) break; }
         if (k == OBJ_MAX) return 0;
-        k = scan;
+        k = obj_scan;
     }
     struct obj *o = &objs[k - 1];
+    obj_n[unit]++;
     o->unit = (uint16_t)unit; o->isdir = (uint8_t)isdir; o->size = size;
     scopy(o->path, path, (int)strlen(path), OBJ_PATH);
     o->next = hash_head[h];
@@ -625,7 +643,7 @@ static int32_t fs_lookup(int un, uint32_t parent, const char *name, volatile str
     if ((int)strlen(path) <= rootlen) {
         uint32_t k = obj_get(un, u->file, 1, 0);
         info_out(fi, k, 3, 0, u->info.volname, 0);
-        return (int32_t)k;
+        return k ? (int32_t)k : -103;
     }
     bm_file_t f;
     if (x_find(un, path, &f)) return -205;
@@ -728,7 +746,8 @@ static int32_t fs_parent(int un, uint32_t key)
     char *q = p + strlen(p);
     while (q > p && *q != '/') q--;
     *q = 0;
-    return (int32_t)obj_get(un, p, 1, 0);
+    uint32_t k = obj_get(un, p, 1, 0);
+    return k ? (int32_t)k : -103;
 }
 
 /* v1.57: everything known of the stick's files: after a mount or an eject
@@ -736,7 +755,7 @@ static int32_t fs_parent(int un, uint32_t key)
 static void usbd_forget(void)
 {
     for (uint32_t k = 1; objs && k <= nobj; k++)
-        if (objs[k - 1].unit == USBI) objs[k - 1].path[0] = 0;   /* (the hash chains skip them: unit and path no longer match) */
+        if (objs[k - 1].unit == USBI && objs[k - 1].path[0]) obj_free(&objs[k - 1]);   /* (the hash chains skip them: unit and path no longer match) */
     if (rcache) memset(rcache, 0, RC_N * sizeof *rcache);
     dcache_key = 0; dcache_n = 0;
 }
@@ -772,16 +791,39 @@ static void obj_moved(int un, const char *from, const char *to)
         if (o->unit != un || !o->path[0]) continue;
         int pl = (int)strlen(o->path);
         if (pl < fl || !ieqn(o->path, from, fl) || (pl > fl && o->path[fl] != '/')) continue;
-        if (!to) { o->path[0] = 0; continue; }
+        if (!to) { obj_free(o); continue; }
         char np[OBJ_PATH + 8];
         scopy(np, to, (int)strlen(to), sizeof np);
         int nl = (int)strlen(np);
-        if (nl + pl - fl >= OBJ_PATH) { o->path[0] = 0; continue; }
+        if (nl + pl - fl >= OBJ_PATH) { obj_free(o); continue; }
         scopy(np + nl, o->path + fl, pl - fl, (int)sizeof np - nl);
         scopy(o->path, np, (int)strlen(np), OBJ_PATH);
     }
     obj_rehash();
     rc_forget(0);
+}
+
+/* v1.98: the keys the Amiga still holds; after the last of them the unit's
+   others are free again */
+static uint8_t keep[OBJ_MAX / 8];
+static int32_t fs_keep(int un, int first, uint32_t n, int last, const uint32_t *k)
+{
+    if (first) memset(keep, 0, sizeof keep);
+    if (n > BMHD_BUF / 4) return -1;
+    for (uint32_t i = 0; i < n; i++) if (k[i] && k[i] <= OBJ_MAX) keep[(k[i] - 1) >> 3] |= (uint8_t)(1u << ((k[i] - 1) & 7));
+    if (!last) return 0;
+    int32_t gone = 0;
+    for (uint32_t i = 0; objs && i < nobj; i++) {
+        struct obj *o = &objs[i];
+        if (o->unit != un || !o->path[0] || keep[i >> 3] >> (i & 7) & 1 || ieq_str(o->path, units[un].file)) continue;
+        obj_free(o); gone++;
+        if (dcache_key == i + 1) dcache_key = 0;
+        if (wkey == i + 1) wkey = 0;
+    }
+    obj_held[un] = obj_n[un];
+    if (gone) { obj_rehash(); rc_forget(0); }
+    if (gone) kprintf("[BM-HD] unit %d: the list of files was full, %d entries are free again\n", un, gone);
+    return gone;
 }
 
 /* the parent's path and the last name of parent key + AmigaDOS name */
@@ -817,6 +859,7 @@ static int32_t fs_create(int un, uint32_t parent, const char *name, int keep, in
         if (f.is_dir) return -212;
         if (!keep && f.size) { r = bm_fat_truncate(&f, 0); if (r) return r; }
     } else {
+        if (obj_full(un)) return -103;                /* before it is there: the same request comes again */
         r = bm_fat_create(dir, leaf, isdir, &f);
         if (r) return r;
     }
@@ -1055,6 +1098,7 @@ void bm_hd_service(void)
         case BMHD_FS_NEXT:   res = fs_next((int)un, lba, n, fi); break;
         case BMHD_FS_READ:   res = fs_read((int)un, lba, s->arg, n, s->data); break;
         case BMHD_FS_PARENT: res = fs_parent((int)un, lba); break;
+        case BMHD_FS_KEEP:   res = fs_keep((int)un, lba == 1, n, s->arg == 1, (const uint32_t *)(void *)s->data); break;
         case BMHD_FS_INFO: {                     /* the card's data partition, in 512-byte blocks */
             uint64_t tot = 0, fr = 0;
             if (x_space((int)un, &tot, &fr)) { res = -1; break; }

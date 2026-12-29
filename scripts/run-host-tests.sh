@@ -42,10 +42,27 @@ for src in tests/*.c; do
         test_pi4_r152a_live_roundtrip|test_pi4_r152b_chip_guard) extra=$CORE ;;
         test_rc11_floppy_swap) extra=machine/core/src/disk.c ;;
         test_gw) extra="-DFRF_VIRTUAL_AGA=1 machine/core/src/disk.c" ;;
+        test_swap_memory)                                                       # with Emu68's real allocator
+            sed '/^#include "support.h"/d; /^#include "spinlock.h"/d; s/asm volatile("wfe")/abort()/' machine/Emu68/src/tlsf.c > "$T/tlsf_host.c"
+            sed -n '/^int aga_disk_insert_image/,/^}/p' machine/arm/aga_glue.c > "$T/insert_image.h"
+            cp machine/Emu68/include/tlsf.h "$T/"; extra="-I$T" ;;
+        test_disk_memory)                                                       # the kernel's real calloc() and free()
+            sed '/^#include "support.h"/d; /^#include "spinlock.h"/d; s/asm volatile("wfe")/abort()/' machine/Emu68/src/tlsf.c > "$T/tlsf_host.c"
+            sed -n '/^void \*calloc(/,/^}/p; /^void free(/,/^}/p' machine/arm/aga_glue.c > "$T/shims.h"
+            cp machine/Emu68/include/tlsf.h "$T/"; extra="-I$T" ;;
+        test_shot_memory)                                                       # the real screenshot code
+            sed -n '/^static int shot_rtg, /,/^\/\* core 3, aga_video_present/p' machine/arm/aga_hvs.c | sed '$d; /extern void \*tlsf/d' > "$T/shot_grab.h"
+            sed '/^#include <support.h>/d; /^#include <tlsf.h>/d; /^#include "libdeflate.h"/d' machine/arm/bm_shot.c > "$T/bm_shot_host.c"
+            extra="-I$T" ;;
         test_v167_floppysnd) extra="-DFRF_VIRTUAL_AGA=1 machine/core/src/disk.c" ;;
         test_v168_cd32pad|test_v170_padset)                                     # with the real button mapping of bm_cfg.c
             sed 's/__asm__ volatile(/ASMSTUB(/g' machine/arm/bm_cfg.c > "$T/bm_cfg_host.c"
             extra="-DBM_CFG_HOST_TEST -DBM_FAT_HOST_TEST -DASMSTUB(...)=((void)0) -Itools/tests/stub -ffunction-sections -fdata-sections -Wl,--gc-sections $T/bm_cfg_host.c" ;;
+        test_v194_log)                                                          # the real bm_log_service, its card and clock made up
+            sed 's/__asm__ volatile(/ASMSTUB(/g' machine/arm/bm_cfg.c > "$T/bm_cfg_host.c"
+            { sed -n '/^volatile int bm_log_want/,/^int bm_osd_log/p' machine/arm/bm_log.c
+              sed -n '/^static int log_force;/,/^\/\* v1.77: how long/p' machine/arm/bm_log.c | sed '$d'; } > "$T/log_part.h"
+            extra="-DBM_CFG_HOST_TEST -DBM_FAT_HOST_TEST -DASMSTUB(...)=((void)0) -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections" ;;
         test_v171_padrows|test_v176_padprof|test_v177_quick|test_v179_kbjoy)                                                      # its bm-amiga.ini side too
             sed 's/__asm__ volatile(/ASMSTUB(/g' machine/arm/bm_cfg.c > "$T/bm_cfg_host.c"
             extra="-DBM_CFG_HOST_TEST -DBM_FAT_HOST_TEST -DASMSTUB(...)=((void)0) -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections -DROOT=\"$PWD\"" ;;
@@ -57,7 +74,7 @@ for src in tests/*.c; do
         test_v180_btpad|test_v183_btpair|test_v185_btle|test_bt_*)                                                        # the real bm_bt.c, its radio and its clock made up
             sed 's/__asm__ volatile(/ASMSTUB(/g; s/^static uint64_t now_ms(void)$/static uint64_t now_ms_real(void)/; s/^static int tx(const uint8_t \*b, int n)$/static int tx_real(const uint8_t *b, int n)/' machine/arm/bm_bt.c > "$T/bm_bt_host.c"
             extra="-DASMSTUB(...)=((void)0) -DBM_FAT_HOST_TEST -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections machine/arm/bm_crypto.c" ;;
-        test_v187_wlanhang)                                                     # the real bm_wlan.c, its bus and its clock made up
+        test_v187_wlanhang|test_v195_meanwhile|test_wlan_memory)                                                     # the real bm_wlan.c, its bus and its clock made up
             sed 's/__asm__ volatile(/ASMSTUB(/g; /^#include <support.h>/d; s/^static uint64_t us_now(void)$/static uint64_t us_now_real(void)/; s/^static int cmd53(int fn, int write, uint32_t addr, int incr, uint8_t \*buf, uint32_t len)$/static int cmd53_real(int fn, int write, uint32_t addr, int incr, uint8_t *buf, uint32_t len)/; s/^static int cmd52(int fn, int write, uint32_t addr, uint8_t in, uint8_t \*out)$/static int cmd52_real(int fn, int write, uint32_t addr, uint8_t in, uint8_t *out)/' machine/arm/bm_wlan.c > "$T/bm_wlan_host.c"
             extra="-DASMSTUB(...)=((void)0) -DBM_FAT_HOST_TEST -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections machine/arm/bm_crypto.c" ;;
         test_v188_sd_again)                                                     # the real bm_sd.c (Pi 3), its controller, card and clock made up
@@ -66,6 +83,13 @@ for src in tests/*.c; do
         test_v191_z2ram)                                                        # the real cache.c of Emu68
             sed '/^#include "/d' machine/Emu68/src/cache.c > "$T/cache_host.c"
             extra="-DAGA_PISTORM -I$T" ;;
+        test_ahi_port)                                                          # the real ring check of aga_hdmi.c
+            sed -n '/^void aga_hdmi_ahi_nibble/p; /^static int ahi_mapped/,/^}/p; /^void aga_hdmi_ahi(int on)/,/^}/p' machine/arm/aga_hdmi.c |
+                sed 's/__asm__ volatile("sev");//' > "$T/ahi_ring_host.c"
+            extra="-I$T" ;;
+        test_fakeid)                                                            # the real frf_fakeid.c
+            sed '/^#include </d' machine/Emu68/src/boards/frf_fakeid.c > "$T/frf_fakeid_host.c"
+            extra="-I$T" ;;
         test_v185_lecrypt) extra="-Imachine/arm machine/arm/bm_crypto.c" ;;
         test_p256sig) extra="-Imachine/arm machine/arm/bm_crypto.c" ;;
         test_v184_waitnet)                                                      # the real bm_anet.c
@@ -89,6 +113,8 @@ bash tools/tests/run_led_test.sh > "$T/out" 2>&1; result "led_test" $? "$T/out" 
 sh tools/tests/keeppage/run.sh > "$T/out" 2>&1; result "keeppage" $? "$T/out"   # v1.56: NTSC on 50 Hz HDMI (#27)
 sh tools/tests/usb/run.sh > "$T/out" 2>&1; result "usb" $? "$T/out"   # v1.57: USB sticks, USB0: (#34)
 sh tools/tests/xhci/run.sh > "$T/out" 2>&1; result "xhci pads" $? "$T/out"   # v1.72: the USB driver with made-up controllers
+bash tools/tests/fat_runs.sh > "$T/out" 2>&1; result "fat runs" $? "$T/out"            # v1.96: chains freed and read in runs
+bash tools/tests/hdkeep/run.sh > "$T/out" 2>&1; result "hd keys" $? "$T/out"        # v1.98: more files than keys (#65)
 EVERY=400 bash tools/tests/update/run.sh > "$T/out" 2>&1; result "update" $? "$T/out"   # v1.94: the update from the menu, with power cuts
 if python3 -c 'import bumble' 2> /dev/null; then      # v1.85: Bluetooth LE against Google's Bluetooth (pip install bumble), two minutes
     sh tools/tests/btle/run.sh > "$T/out" 2>&1; result "btle" $? "$T/out"

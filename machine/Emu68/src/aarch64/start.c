@@ -571,28 +571,30 @@ void secondary_boot(void)
         aga_evstream_on();
         extern void bm_hd_service(void);
         extern void aga_pwm_service(void);
+        extern volatile uint32_t bm_core2_beat, bm_core2_step;
         for (;;) {
+            bm_core2_beat++; bm_core2_step = 1;    /* v1.95: seen by core 3 (bm_trouble.h) */
             aga_hvs_service();
             aga_hdmi_service();
-            bm_hd_service();        /* the Amiga's hard disk images (bm_hd.c) */
-            { extern void bm_adf_service(void); bm_adf_service(); }   /* written floppies -> ADF files */
+            bm_core2_step = 2; bm_hd_service();        /* the Amiga's hard disk images (bm_hd.c) */
+            bm_core2_step = 3; { extern void bm_adf_service(void); bm_adf_service(); }   /* written floppies -> ADF files */
             { extern void bm_rtc_service(void); bm_rtc_service(); }   /* the clock -> amiga/uhr.txt */
             { extern void bm_off_service(void); bm_off_service(); }   /* F11 -> AUSSCHALTEN */
             { extern void bm_ntsc_service(void); bm_ntsc_service(); }   /* v1.09: PAL/NTSC live */
-            { extern void bm_clock_service(void); bm_clock_service(); } /* F11 -> Pi-Takt */
-            { extern void bm_shot_service(void); bm_shot_service(); }   /* Print -> amiga/scr */
+            bm_core2_step = 4; { extern void bm_clock_service(void); bm_clock_service(); } /* F11 -> Pi-Takt */
+            bm_core2_step = 5; { extern void bm_shot_service(void); bm_shot_service(); }   /* Print -> amiga/scr */
             { extern void bm_hdfnew_service(void); bm_hdfnew_service(); } /* F11 -> Neue Festplatte */
             aga_pwm_service();      /* headphone jack: silence when the mix stops */
-            { extern void bm_log_service(void); bm_log_service(); }   /* amiga/log.txt */
+            bm_core2_step = 6; { extern void bm_log_service(void); bm_log_service(); }   /* amiga/log.txt */
             { extern void aga_osd_early_service(void); aga_osd_early_service(); }   /* the menu without Amiga pictures */
             { extern void bm_hd_stage_service(void); bm_hd_stage_service(); }       /* start stages -> log.txt */
-            { extern void bm_bt_service(void); bm_bt_service(); }   /* Bluetooth controllers (bm_bt.c) */
-            { extern void bm_upd_service(void); bm_upd_service(); }   /* v1.94: F11 > System > Pi4000 update (bm_update.c) */
-            { extern void bm_net_service(void); bm_net_service(); }   /* v1.28: WLAN and the file page (bm_wlan.c, bm_net.c) */
+            bm_core2_step = 7; { extern void bm_bt_service(void); bm_bt_service(); }   /* Bluetooth controllers (bm_bt.c) */
+            bm_core2_step = 8; { extern void bm_upd_service(void); bm_upd_service(); }   /* v1.94: F11 > System > Pi4000 update (bm_update.c) */
+            bm_core2_step = 9; { extern void bm_net_service(void); bm_net_service(); }   /* v1.28: WLAN and the file page (bm_wlan.c, bm_net.c) */
 #ifdef BM_GPIO_JOY
             { extern void bm_gpio_joy_service(void); bm_gpio_joy_service(); }   /* v1.57: GPIO joysticks, before the LEDs (bm_gpio_joy.c) */
 #endif
-            { extern void bm_led_service(void); bm_led_service(); }   /* v1.54: LEDs on GPIO pins (bm_led.c) */
+            bm_core2_step = 10; { extern void bm_led_service(void); bm_led_service(); }   /* v1.54: LEDs on GPIO pins (bm_led.c) */
             { extern void frf_boot_dots_tick(void); frf_boot_dots_tick(); }   /* the three dots under the start picture */
             { extern void aga_lowchip_watch(void); aga_lowchip_watch(); }   /* v0.79: who writes AROS' trap area */
             aga_nap();
@@ -1671,6 +1673,10 @@ void boot(void *dtree)
             extern uintptr_t bm_z2ram_take(uintptr_t base, uintptr_t size);
             if (bm_boot_z2_mb && block_count > 0)
                 sys_memory[0].mb_Size = bm_z2ram_take(sys_memory[0].mb_Base, sys_memory[0].mb_Size);
+            /* and the floppy images' (bm_diskmem.h) */
+            extern uintptr_t bm_diskmem_take(uintptr_t base, uintptr_t size);
+            if (block_count > 0)
+                sys_memory[0].mb_Size = bm_diskmem_take(sys_memory[0].mb_Base, sys_memory[0].mb_Size);
         }
 #endif
 
@@ -2526,6 +2532,7 @@ void boot(void *dtree)
     { extern void bm_time(const char *); bm_time("Amiga: switched on"); }
 #ifdef FRF_VIRTUAL_AGA
     { extern void bm_z2ram_alone(void); bm_z2ram_alone(); }
+    { extern void bm_fakeid_init(void); bm_fakeid_init(); }     /* F11 > System > Fake identity */
 #endif
     M68K_StartEmu(0, NULL);
 
