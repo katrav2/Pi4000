@@ -406,7 +406,11 @@ Tested on a Pi 4 with an F1, firmware 1.6.
 
 A second adapter: the [DrawBridge](https://amiga.robsmithdev.co.uk) by Rob
 Smith, an Arduino Nano or Pro Mini with an FTDI USB chip and firmware 1.8 or
-newer. Not tested with real hardware yet.
+newer. Tested with a DrawBridge Plus (firmware 1.9) on a PC and on a Pi 4.
+
+Games protected by Rob Northen Copylock (Cannon Fodder and others) or by bit
+timing do not run, from the real disk or from an ADF: use their WHDLoad
+version. Details in [beta/README.md](beta/README.md#copy-protection).
 
 Setup, what the menu shows and what to test: [beta/README.md](beta/README.md).
 

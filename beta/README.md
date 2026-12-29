@@ -8,7 +8,7 @@ written to your disks.
 
 So far the Greaseweazle has been tested with a simulated drive, and with a
 Greaseweazle F1 (firmware 1.6) and a real drive on a Pi 4. The DrawBridge has
-only been tested against a simulated Arduino, never with a real one.
+been tested with a DrawBridge Plus (firmware 1.9) on a PC and on a Pi 4.
 
 **v1.82-beta2** replaces v1.79-beta1. The drive code is the same, but everything
 from v1.79 to v1.81 is in it now. If you already have the first one, the update
@@ -73,12 +73,30 @@ The DrawBridge sorts the pulses into bits itself, without the timing
 correction Pi4000 does for the Greaseweazle: worn disks may read better with a
 Greaseweazle.
 
+## Copy protection
+
+Pi4000 passes on the bits of a track, at an even speed: that is enough for
+AmigaDOS disks and most games with their own disk format. Two kinds of
+protection do not work, from the real disk or from an ADF:
+
+- **Rob Northen Copylock** (Cannon Fodder, many games by Sensible Software and
+  others): the code decrypts itself one instruction at a time from the 68000's
+  trace exception. Emu68's JIT translates whole blocks ahead and meets the
+  still encrypted words: `log.txt` shows `[JIT] opcode ... not implemented`
+  with `SR = T2...`, and the game stands still.
+- **Protection by timing:** tracks written with longer or shorter bit cells,
+  measured by the game. The cell lengths are not passed on to the Amiga.
+
+For such games use their WHDLoad version. Tested: Cannon Fodder (original,
+three disks) reads fine on a DrawBridge, the disk change works, then the game
+stops in Copylock.
+
 ## What to test
 
 1. Workbench or a game starts from the real disk in DF0.
 2. Take the disk out and put another one in: the Amiga notices within about two seconds (F1: about three).
 3. Copy some files from a disk, or show its pictures.
-4. A few original games, also with copy protection. Some will not work yet - tell us which.
+4. A few original games, also with copy protection. Some will not work (see Copy protection above) - tell us which.
 5. Keyboard, mouse and sound while the drive reads.
 
 A track takes about as long as on a real Amiga when it is read the first time;
