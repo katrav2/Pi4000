@@ -2,6 +2,17 @@
 
 Newest version at the top. Each section can be copied as it is into the text of a release.
 
+## v1.98-FDB (this fork, katrav2/Pi4000)
+
+Based on v1.98 of the original project (simplemusic-repo/Pi4000) and the first changes of its v1.99 below. FDB: floppy drive bridges.
+
+- **Real floppy disks on a Greaseweazle or a DrawBridge, read only** (Pi 4, 400 and 500): F11 → Drives → **Real floppy** makes DF0 or DF1 a real 3.5" PC drive. The Greaseweazle code is the original project's beta (branch `beta/greaseweazle`, issue #54). Setup and limits: [beta/README.md](../beta/README.md).
+- **Greaseweazle F1** (the plain one, without pin 34): a disk is found by its index pulse, and a swap by the AmigaDOS sectors under the head, also after the adapter was started again.
+- **DrawBridge** by Rob Smith (an Arduino with an FTDI USB chip, firmware 1.8 or newer): tracks are read as a stream with the index, as FloppyBridge does in WinUAE; a disk is noticed through pin 34 on the boards that have it.
+- Tested on a Pi 4 with a Greaseweazle F1 (firmware 1.6) and a DrawBridge Plus (firmware 1.9): most programs and games load. Games with Rob Northen Copylock (Cannon Fodder) or a protection by bit timing do not run: use their WHDLoad version.
+- New PC tests `test_db.c` and `tools/tests/realdrive` (the real drivers against a real adapter on the PC, and two reads of the same disk compared).
+- **Update from the menu** (F11 → System → Pi4000 update) still fetches the original project's releases: they do not have the real floppy drives.
+
 ## v1.99
 
 - **A folder with only the Mac's own files left in it can be deleted.** The Mac leaves files such as `._name` and `.DS_Store` in folders. Pi4000 did not list them, but counted them when the folder was to go: "not empty", with nothing to be seen in it. They go with the folder now. Any other file or folder in there still keeps it, and nothing is touched then. The network share also shows other names with a dot in front (`.backdrop`), so that nothing invisible is in the way. This is very likely why the Mac Finder said "in use" every other time when a folder on the share was replaced: the first try emptied the folder and failed at the folder itself, the next one copied into the empty folder. The log names what keeps a folder from going. Tested on the PC on FAT32 and exFAT and over the network with smbclient (`tools/tests/smb/macdir.sh`); before, the same test failed. Not tested with a Mac.
