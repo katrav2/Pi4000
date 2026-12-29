@@ -2,9 +2,9 @@
 
 Newest version at the top. Each section can be copied as it is into the text of a release.
 
-## v1.98-FDB (this fork, katrav2/Pi4000)
+## v1.99-FDB (this fork, katrav2/Pi4000)
 
-Based on v1.98 of the original project (simplemusic-repo/Pi4000) and the first changes of its v1.99 below. FDB: floppy drive bridges.
+Based on v1.99 of the original project (simplemusic-repo/Pi4000) and the changes under "Next version" below. FDB: floppy drive bridges.
 
 - **Real floppy disks on a Greaseweazle or a DrawBridge, read only** (Pi 4, 400 and 500): F11 → Drives → **Real floppy** makes DF0 or DF1 a real 3.5" PC drive. The Greaseweazle code is the original project's beta (branch `beta/greaseweazle`, issue #54). Setup and limits: [beta/README.md](../beta/README.md).
 - **Greaseweazle F1** (the plain one, without pin 34): a disk is found by its index pulse, and a swap by the AmigaDOS sectors under the head, also after the adapter was started again.
@@ -13,8 +13,15 @@ Based on v1.98 of the original project (simplemusic-repo/Pi4000) and the first c
 - New PC tests `test_db.c` and `tools/tests/realdrive` (the real drivers against a real adapter on the PC, and two reads of the same disk compared).
 - **Update from the menu** (F11 → System → Pi4000 update) still fetches the original project's releases: they do not have the real floppy drives.
 
+## Next version
+
+- **Disk images with long names can be inserted** (issue #77, thanks to Whirlinurd; all models). The F12 list kept only the first 63 characters of a name and then looked for a file of that shorter name: "Could not read the image". It now keeps the name as the card has it, up to 95 characters, in folders as well. The same limit is gone from the lists of hard disk and CD images and from what is written to the `.uae`, so such a disk is there again after a restart. Test: `tests/test_long_names.c`.
+
 ## v1.99
 
+- **Copies of the Switch Pro Controller that paired, but whose buttons did nothing** (Bluetooth, all models; seen with one on a Pi 400). The log shows that it answered both commands of the start and then never sent a report. If a Switch controller sends nothing for a second, it now gets the longer start that Linux uses; if it still sends nothing, the simple report mode is set and its state is asked for again and again, as every answer carries the buttons. Controllers that send at once get exactly the commands they got before. Tested on the PC with made-up controllers (`tests/test_bt_switch.c`). **Which of the steps helps this one is not known before it is tried on the Pi; the log says it.**
+- **FTP in the "active" way works behind the Pi** (issue #71, PTz0uAH; all models). Older Amiga programs such as the FTP of Directory Opus tell the server to call back for every list and every file. The address they gave, 10.0.2.15, exists only inside the Pi: the login worked, and the lists stayed empty. Pi4000 now puts its own address into that command (PORT, EPRT) and lets this one server in, as home routers do. Before, only "passive" worked, or F11 → WLAN with an own address in the home network. Encrypted FTP still needs "passive", and so does a server out in the internet when the home router does not help with FTP itself. Tested on the PC with real FTP programs through the real code, also with lost packets (`tools/tests/ftp`); before, the same test failed. **Not tested on a real Pi or with Directory Opus yet.**
+- **Picasso96 draws at full speed when the CPU is set to a slower one** (issue #74, thanks to Whirlinurd; all models). With F11 → System → CPU speed at 68020 14 MHz or below, windows, text and scrolling built up visibly from top to bottom. The built-in card uaegfx draws with 68k code, and the brake held that back too; a real graphics card has a blitter of its own. The card's code no longer counts for the brake. Everything else runs at the speed that is set, before, during and after drawing. At full speed nothing changes. Tested on the PC (`tests/test_v137_cpu_speed.c`, `tools/tests/m68k`). **Not tested on a real Pi yet.**
 - **A folder with only the Mac's own files left in it can be deleted.** The Mac leaves files such as `._name` and `.DS_Store` in folders. Pi4000 did not list them, but counted them when the folder was to go: "not empty", with nothing to be seen in it. They go with the folder now. Any other file or folder in there still keeps it, and nothing is touched then. The network share also shows other names with a dot in front (`.backdrop`), so that nothing invisible is in the way. This is very likely why the Mac Finder said "in use" every other time when a folder on the share was replaced: the first try emptied the folder and failed at the folder itself, the next one copied into the empty folder. The log names what keeps a folder from going. Tested on the PC on FAT32 and exFAT and over the network with smbclient (`tools/tests/smb/macdir.sh`); before, the same test failed. Not tested with a Mac.
 
 ## v1.98

@@ -27,7 +27,7 @@ int bm_wlan_state(void) { return t_wlan; }
 int bm_net_ip(char *out) { if (!t_ip) return 0; strcpy(out, t_ip); return 1; }
 #include "../../machine/arm/frf_cpu_speed.h"
 #include "../../machine/arm/bm_cfg.h"
-uint32_t frf_cpu_ips;
+uint32_t frf_cpu_ips, frf_card_lo, frf_card_size;
 static int kicks;
 void frf_speed_kick(void) { kicks++; }
 
@@ -180,6 +180,15 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "cpu")) {                  /* v1.52: C:CPUSpeed, the kernel side */
         int bad = 0;
+        {   /* v1.99 (#74): where the graphics card's 68k code is */
+            bm_hd_service(); int ok = !frf_card_size;
+            pg->card_lo = 0x40019000u; bm_hd_service(); ok &= !frf_card_size;                 /* the end is not there yet */
+            pg->card_hi = 0x4001b600u; bm_hd_service(); ok &= frf_card_lo == 0x40019000u && frf_card_size == 0x2600u;
+            pg->card_hi = 0x50019000u; bm_hd_service(); ok &= !frf_card_size;                 /* nonsense: no exception for anyone */
+            pg->card_hi = 0x40018000u; bm_hd_service(); ok &= !frf_card_size;
+            pg->card_lo = pg->card_hi = 0; bm_hd_service(); ok &= !frf_card_size && !frf_card_lo;
+            printf("%s the graphics card's code: known, and only when it makes sense\n", ok ? "ok  " : "FAIL"); bad += !ok;
+        }
 #define CPU(r, want, what) do { pg->cpu_req = (r); bm_hd_service(); \
         if (frf_cpu_ips & FRF_SPEED_PENDING) { \
             if (pg->cpu_req != (r)) bad++; \

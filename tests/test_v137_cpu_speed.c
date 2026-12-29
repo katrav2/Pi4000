@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "../machine/arm/frf_cpu_speed.h"
+uint32_t frf_card_lo, frf_card_size;
 
 static const uint32_t speeds[] = { 55000000u, 37000000u, 20000000u, 12500000u, 10000000u,
                                    5000000u, 2800000u, 1400000u, 700000u };
@@ -52,6 +53,23 @@ int main(void)
     if (frf_thr_step(&s, 11, 1000000u, 700000u, F) == 0) { puts("FAIL no wait after a burst"); fails++; }
     uint64_t w = frf_thr_step(&s, 12, 2000000000u, 700000u, F);
     if (w > F / 50 + 1) { printf("FAIL owed more than 20 ms (%llu ticks)\n", (unsigned long long)w); fails++; }
+    /* v1.99 (#74): the graphics card's code runs free, the rest at its speed, in turns */
+    frf_card_lo = 0x40019000u; frf_card_size = 0x2000u;
+    for (unsigned k = 0; k < sizeof speeds / sizeof speeds[0]; k++) {
+        frf_thr_t c = { 0 }; uint64_t now = 1000, ins = 0, cpu = 0, card = 0, tcard = 0;
+        frf_thr_step(&c, now, 0, speeds[k], F);
+        uint64_t t0 = now;
+        for (int turn = 0; turn < 200; turn++) {
+            for (int u = 0; u < 200; u++) { ins += 50; cpu += 50; now += 50 * F / JIT + 1; frf_thr_card(&c, now, ins, u & 1 ? 0x40018fffu : 0x4001b000u); now += frf_thr_step(&c, now, ins, speeds[k], F); }
+            uint64_t a = now;
+            for (int u = 0; u < 1000; u++) { ins += 300; card += 300; now += 300 * F / JIT; frf_thr_card(&c, now, ins, u & 1 ? 0x40019000u : 0x4001affeu); now += frf_thr_step(&c, now, ins, speeds[k], F); }
+            tcard += now - a;
+        }
+        double free_ = (double)card * F / (double)tcard, rate = (double)cpu * F / (double)(now - t0 - tcard);
+        int bad = free_ < JIT * 0.9 || rate / speeds[k] > 1.03 || rate / speeds[k] < 0.97;
+        printf("%-9u: with the card drawing: %.0f a second, the card %.0f%s\n", speeds[k], rate, free_, bad ? "  FAIL" : "");
+        fails += bad;
+    }
     puts(fails ? "FAIL" : "PASS: CPU speed brake");
     return fails != 0;
 }

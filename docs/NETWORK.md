@@ -28,6 +28,10 @@ F11 → WLAN → **Amiga in network**:
 | **Behind the Pi** (default) | as above: `10.0.2.15`, Pi4000 is the router |
 | **Own address** | the Amiga is a machine of its own in the home network, like a real Amiga with a network card: your router gives it an address (`192.168.x.x`), shown in the menu as e.g. `Own 192.168.1.77` |
 
+**FTP:** "passive" always works. "Active" (the server calls back, as in the FTP of
+Directory Opus) works behind the Pi since v1.99. For servers on the internet the
+home router has to help with FTP as well.
+
 With its own address the PC and other machines reach the Amiga: ApolloExplorer,
 FTP or web servers on the Amiga, network games, and broadcasts and multicasts
 (printer and share discovery) get through in both directions.

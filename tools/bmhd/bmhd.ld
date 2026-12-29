@@ -2,7 +2,9 @@
 SECTIONS
 {
     . = 0;
-    .text   : { *stubs.o(.text) *(.text*) }
+    .text   : { */stubs.o(.text) */net_stubs.o(.text)
+                rtg_card_lo = .; */rtg_stubs.o(.text) */rtg.o(.text*) rtg_card_hi = .;
+                *(.text*) }
     .rodata : { *(.rodata*) }
     .data   : { *(.data*) }
     .bss    : { *(.bss*) *(COMMON) }

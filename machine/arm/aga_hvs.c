@@ -4832,7 +4832,7 @@ static void pick_draw(const struct osd_fb *f)
     osd_fill(f, x + 8, y + OSD_CH + 4, w - 16, 1, orange);
     for (int j = 0; j < visible; j++) {
         int i = first + j, ly = y + 4 + (j + 2) * OSD_CH;
-        char v[136], full[128];
+        char v[136], full[208];
         pick_text(i, full, sizeof full);
         int room = (w - 20) / OSD_CW - 4;                   /* "* " in front, the scroll mark behind */
         if (room < 8) room = 8;

@@ -18,6 +18,7 @@ int bm_anet_ready(void) { return 1; }
 int bm_cpu_speed_get(int *pending) { if (pending) *pending = 0; return 0; }
 unsigned bm_chip_state;
 void frf_speed_kick(void) { }
+uint32_t frf_card_lo, frf_card_size;
 int bm_cpu_speed_set(int i) { (void)i; return 0; }
 int bm_wlan_state(void) { return 0; }
 int bm_net_undecided(void) { return 0; }

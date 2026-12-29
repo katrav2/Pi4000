@@ -32,6 +32,26 @@ typedef struct {
     int64_t  credit;       /* instructions x timer ticks still allowed    */
 } frf_thr_t;
 
+/* v1.99 (issue #74): the drawing of the built-in graphics card is 68k code, but
+   stands for the card's own blitter: it does not count. With the CPU at 14 MHz a
+   window scrolled visibly from top to bottom. pc: where the unit that just ran
+   began; frf_card_*: the driver's code, 0 bytes = no card. The 68k waits for it
+   meanwhile: the time does not count either, or it would run fast afterwards. */
+extern uint32_t frf_card_lo, frf_card_size;
+static inline void frf_thr_card(frf_thr_t *s, uint64_t now, uint64_t ins, uint32_t pc)
+{
+    if (pc - __atomic_load_n(&frf_card_lo, __ATOMIC_RELAXED) < __atomic_load_n(&frf_card_size, __ATOMIC_ACQUIRE)) {
+        uint64_t dt = now - s->t;
+        if (s->credit < 0) {                       /* what the CPU still owes is waited for once */
+            if (dt > 1u << 30) dt = 1u << 30;
+            s->credit += (int64_t)(dt * s->ips);
+            if (s->credit > 0) s->credit = 0;
+        }
+        s->ins = ins;
+        s->t = now;
+    }
+}
+
 /* Returns the timer ticks to wait before the 68k may go on (0 = go now).
    f: timer ticks a second. At most 1 ms is saved up (a 68k asleep on STOP
    does not get to run fast afterwards), at most 20 ms owed. */

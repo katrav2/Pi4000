@@ -434,6 +434,7 @@ uint32_t emu68_get_irq_check(void) { return emu68_last_irq_check; }
    waits - but never past an interrupt the 68k would take. A burst of at most
    1 ms is allowed, so a 68k asleep on STOP does not save up time. */
 uint32_t frf_cpu_ips;
+uint32_t frf_card_lo, frf_card_size;    /* v1.99: bm_hd.c */
 
 /* Core 2: the guest may be polling cpu_req inside a translated loop at
    full speed. Ask it to return without injecting a guest interrupt. */
@@ -469,6 +470,7 @@ static void __attribute__((noinline)) cpu_throttle(struct M68KState *ctx, uint32
     if (!thr_f) thr_f = 54000000u;
     __atomic_store_n(&ctx->THROTTLE, 1, __ATOMIC_RELAXED);
     uint64_t now = thr_now();
+    frf_thr_card(&thr, now, ins, getLastPC());   /* v1.99: the graphics card draws at its own speed */
     uint64_t wait = frf_thr_step(&thr, now, ins, ips, thr_f);
     if (!wait) return;
     /* never past an interrupt the 68k would take, nor the menu's pause */

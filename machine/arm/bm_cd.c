@@ -24,7 +24,7 @@
 extern void *tlsf;
 
 #define CDF_MAX   99
-#define PATH_N    160
+#define PATH_N    256
 #define BUF_BYTES (BMHD_CD_MAXSEC * 2352u + 2048u)
 
 struct cdfile {

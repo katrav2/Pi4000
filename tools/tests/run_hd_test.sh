@@ -19,6 +19,8 @@ dd if=/dev/zero of="$T/p.img" bs=1M count=$((MB - 1)) status=none
 mkfs.exfat -q "$T/p.img" >/dev/null; dd if="$T/p.img" of="$IMG" bs=1M seek=1 conv=notrunc status=none
 printf 'D\t0\tamiga\nD\t0\tamiga/hdd\nD\t0\tamiga/hdd/RTG\nF\t25400\tamiga/hdd/RTG/VideoCore.card\nF\t2065\tamiga/hdd/RTG/LIESMICH.txt\nD\t0\tamiga/hdd/Games\n' > "$T/base.txt"
 "$T/t" fill "$IMG" "$T/base.txt" ""
+"$T/t" cpu "$IMG" "$2" > "$T/cpu.txt" || { cat "$T/cpu.txt"; echo "hd_test cpu FAILED"; exit 1; }     # CPU speed and the card's code, the kernel side
+grep "graphics card" "$T/cpu.txt"
 "$T/t" fill "$IMG" "$1" "amiga/hdd/Games"
 if [[ "${3:-}" == macify ]]; then python3 macify.py "$IMG" 2048; fi
 timeout 120 "$T/t" walk "$IMG" "$2"

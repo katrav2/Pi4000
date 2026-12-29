@@ -211,13 +211,16 @@ struct bmhd_shared {
     uint32_t net_ip;        /* the Pi's own address in the network, when ready */
     struct bmhd_usb usb;    /* v1.57: the USB stick drive USB0: (0x1a4 .. 0x1f0) */
     uint32_t native;        /* BM_NAT_ABI (bm_native.h) */
-    uint8_t  pad[0x200 - 0x1f4];
+    uint32_t card_lo;       /* v1.99: the 68k code of uaegfx.card (rtg.c), start and end: the CPU */
+    uint32_t card_hi;       /* speed brake leaves it out, a graphics card draws at its own speed  */
+    uint8_t  pad[0x200 - 0x1fc];
     uint8_t  data[BMHD_BUF];                         /* 0x200 */
     uint32_t clut[256];                              /* RTG 8 bit: 0x00RRGGBB (68k SetColorArray) */
     struct bmhd_cursor cursor;                       /* RTG: the hardware mouse sprite (v1.21) */
     struct bmhd_cd cd;                               /* v1.42: the CD drive */
     struct bmhd_net net;                             /* v1.43: uaenet.device */
 };
+_Static_assert(__builtin_offsetof(struct bmhd_shared, card_lo) == 0x1f4 && __builtin_offsetof(struct bmhd_shared, data) == 0x200, "bmhd_shared");
 
 /* core 0, before the 68k starts: the hardfile lines of the machine's .uae
    (hardfile2= / hardfile=), each resolved to a file in amiga/hdf */

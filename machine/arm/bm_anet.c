@@ -242,12 +242,15 @@ static void dhcp(const uint8_t *eth, const uint8_t *b, uint32_t n)
 #define NAT_N     512
 #define PORT_LO   20000u
 #define PORT_N    10000u
-struct nat { uint8_t used, proto, closing; uint16_t gport, nport; uint32_t seen; };
+struct nat { uint8_t used, proto, closing, invited; uint16_t gport, nport; uint32_t seen, peer; };
+/* v1.99: invited: an FTP server was told to call back at this port, and has not
+   yet; peer: only this address may come in (0 = as before, whoever answers) */
 static struct nat nat[NAT_N];
 static uint16_t next_port;
 
 static uint32_t nat_life(const struct nat *e)
 {
+    if (e->invited) return 120000u;
     if (e->proto == 6) return e->closing ? 30000u : 7200000u;
     if (e->proto == 17) return 180000u;
     return 30000u;
@@ -278,13 +281,13 @@ static struct nat *nat_out(uint8_t proto, uint16_t gport, uint32_t now)
     struct nat *e = free_e ? free_e : old;
     if (!e) return 0;
     if (proto != 1 && gport && gport < 1024 && !pi_port(gport) && port_free(proto, gport, e)) {
-        e->used = 1; e->proto = proto; e->gport = gport; e->nport = gport; e->closing = 0; e->seen = now;
+        e->used = 1; e->invited = 0; e->peer = 0; e->proto = proto; e->gport = gport; e->nport = gport; e->closing = 0; e->seen = now;
         return e;
     }
     for (uint32_t k = 0; k < PORT_N; k++) {               /* a port no entry has */
         uint16_t p = (uint16_t)(PORT_LO + (next_port++ % PORT_N));
         if (port_free(proto, p, e)) {
-            e->used = 1; e->proto = proto; e->gport = gport; e->nport = p; e->closing = 0; e->seen = now;
+            e->used = 1; e->invited = 0; e->peer = 0; e->proto = proto; e->gport = gport; e->nport = p; e->closing = 0; e->seen = now;
             return e;
         }
     }
@@ -299,6 +302,153 @@ static struct nat *nat_in(uint8_t proto, uint16_t nport)
 }
 
 static uint32_t wlan_ip(struct netif *nf) { return lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(nf))); }
+
+/* ---- v1.99: FTP servers that call back (issue #71) ------------------------
+   In FTP's old "active" way the Amiga tells the server its address and a port
+   (PORT 10,0,2,15,4,7), and the server opens a connection of its own to there,
+   for every list and every file. 10.0.2.15 is nowhere in the world: the server
+   could be logged on to, and then the lists stayed empty. As home routers do,
+   we put the Pi's address and a port of ours into that line and let this one
+   server in at that port. The line may get longer or shorter by it, so from
+   then on the numbers of the connection (sequence, acknowledgement) are moved
+   by the difference. "own address in the home network" needs none of it. */
+#define FTP_N 32
+struct ftp { uint8_t used; uint16_t gport; uint32_t dst, pos, seen; int32_t before, after; };
+static struct ftp ftp[FTP_N];         /* pos: where the last line we changed began (the Amiga's count) */
+
+static struct ftp *ftp_find(uint16_t gport, uint32_t dst)
+{
+    for (int i = 0; i < FTP_N; i++) if (ftp[i].used && ftp[i].gport == gport && ftp[i].dst == dst) return &ftp[i];
+    return 0;
+}
+static struct ftp *ftp_new(uint16_t gport, uint32_t dst, uint32_t pos, uint32_t now)
+{
+    struct ftp *f = ftp_find(gport, dst);
+    for (int i = 0; i < FTP_N && !f; i++) if (!ftp[i].used) f = &ftp[i];
+    if (!f) { f = &ftp[0]; for (int i = 1; i < FTP_N; i++) if (now - ftp[i].seen > now - f->seen) f = &ftp[i]; }
+    memset(f, 0, sizeof *f);
+    f->used = 1; f->gport = gport; f->dst = dst; f->pos = pos; f->seen = now;
+    return f;
+}
+/* a number 0..max; returns the characters read, 0 = none or too big */
+static uint32_t ftp_num(const uint8_t *p, const uint8_t *end, uint32_t max, uint32_t *v)
+{
+    uint32_t k = 0, x = 0;
+    while (p + k < end && k < 6 && p[k] >= '0' && p[k] <= '9') x = x * 10 + (p[k++] - '0');
+    *v = x;
+    return x <= max ? k : 0;
+}
+static uint8_t *ftp_put(uint8_t *o, uint32_t v)
+{
+    uint8_t t[10]; int k = 0;
+    do { t[k++] = (uint8_t)('0' + v % 10); v /= 10; } while (v);
+    while (k) *o++ = t[--k];
+    return o;
+}
+/* "PORT a,b,c,d,e,f" or "EPRT |1|a.b.c.d|port|" at the start of a segment: its
+   length without the end of the line, 0 = something else */
+static uint32_t ftp_line(const uint8_t *p, uint32_t n, uint32_t *ip, uint32_t *port, int *ext)
+{
+    const uint8_t *q = p + 5, *end = p + n;
+    uint32_t v[6], k;
+    if (n < 12 || p[4] != ' ') return 0;
+    uint32_t w = rd32(p) & 0xdfdfdfdfu;
+    *ext = w == 0x45505254u;                              /* EPRT */
+    if (!*ext && w != 0x504f5254u) return 0;              /* PORT */
+    if (*ext) { if (q[0] != '|' || q[1] != '1' || q[2] != '|') return 0; q += 3; }
+    for (int i = 0; i < 4; i++) {
+        if (!(k = ftp_num(q, end, 255, &v[i]))) return 0;
+        q += k;
+        if (q >= end || *q++ != (*ext ? (i < 3 ? '.' : '|') : ',')) return 0;
+    }
+    if (*ext) {
+        if (!(k = ftp_num(q, end, 65535, port))) return 0;
+        q += k;
+        if (q >= end || *q++ != '|') return 0;
+    } else {
+        if (!(k = ftp_num(q, end, 255, &v[4]))) return 0;
+        q += k;
+        if (q >= end || *q++ != ',' || !(k = ftp_num(q, end, 255, &v[5]))) return 0;
+        q += k;
+        *port = v[4] << 8 | v[5];
+    }
+    if (q >= end || (*q != '\r' && *q != '\n')) return 0;
+    *ip = v[0] << 24 | v[1] << 16 | v[2] << 8 | v[3];
+    return (uint32_t)(q - p);
+}
+/* a segment of the Amiga to port 21, still with its own address; returns the new length */
+static uint32_t ftp_out(uint8_t *ip, uint32_t n, uint32_t hl, uint32_t me, uint32_t dst, uint32_t now)
+{
+    uint8_t *t = ip + hl;
+    if (n < hl + 20) return n;
+    uint32_t th = (t[12] >> 4) * 4u, seq = rd32(t + 4);
+    uint16_t gport = rd16(t);
+    if (th < 20 || n < hl + th) return n;
+    struct ftp *f;
+    if (t[13] & 0x02) {
+        /* a new connection. No selective acknowledgements: those are numbers too */
+        for (uint32_t i = 20; i < th && t[i]; ) {
+            if (t[i] == 1) { i++; continue; }
+            if (i + 1 >= th || t[i + 1] < 2 || i + t[i + 1] > th) break;
+            uint32_t l = t[i + 1];
+            if (t[i] == 4) memset(t + i, 1, l);
+            i += l;
+        }
+        f = ftp_new(gport, dst, seq, now);
+    } else f = ftp_find(gport, dst);
+    uint32_t aip, aport; int ext, moved = 0;
+    uint8_t *p = t + th;
+    uint32_t k = ftp_line(p, n - hl - th, &aip, &aport, &ext);
+    if (k && aip == guest_ip && aport) {
+        struct nat *d = nat_out(6, (uint16_t)aport, now);
+        if (d) {
+            uint8_t l[48], *o = l;
+            memcpy(o, p, 5); o += 5;
+            if (ext) { *o++ = '|'; *o++ = '1'; *o++ = '|'; }
+            for (int i = 24; i >= 0; i -= 8) { o = ftp_put(o, me >> i & 255u); *o++ = ext ? (i ? '.' : '|') : ','; }
+            if (ext) { o = ftp_put(o, d->nport); *o++ = '|'; }
+            else { o = ftp_put(o, d->nport >> 8); *o++ = ','; o = ftp_put(o, d->nport & 255u); }
+            uint32_t nl = (uint32_t)(o - l);
+            if (n + nl - k <= 1500u) {
+                d->closing = 0; d->invited = 1; d->peer = dst; d->seen = now;
+                if (!f) f = ftp_new(gport, dst, seq - 1, now);
+                if ((int32_t)(seq - f->pos) > 0) {        /* new, not the same line once more */
+                    static int told;
+                    if (told < 8) { told++; kprintf("[ANET] FTP: the server may call the Amiga back (port %u)\n", d->nport); }
+                    f->pos = seq; f->before = f->after; f->after += (int32_t)nl - (int32_t)k;
+                }
+                memmove(p + nl, p + k, n - hl - th - k);
+                memcpy(p, l, nl);
+                n += nl - k;
+                wr16(ip + 2, (uint16_t)n);
+                moved = 1;
+            }
+        }
+    }
+    if (!f) return n;
+    f->seen = now;
+    int32_t by = (int32_t)(seq - f->pos) > 0 ? f->after : f->before;
+    if (!by && !moved && !(t[13] & 0x02)) return n;
+    wr32(t + 4, seq + (uint32_t)by);
+    wr16(ip + 10, 0); wr16(ip + 10, csum(ip, hl, 0));
+    wr16(t + 16, 0);
+    uint32_t ps = 6u + (n - hl);
+    for (int i = 12; i < 20; i += 2) ps += rd16(ip + i);
+    wr16(t + 16, csum(t, n - hl, ps));
+    return n;
+}
+/* a segment from port 21 for the Amiga: what it acknowledges, in the Amiga's count */
+static void ftp_in(uint8_t *t, uint16_t gport, uint32_t src, uint32_t now)
+{
+    struct ftp *f = ftp_find(gport, src);
+    if (!f || !(t[13] & 0x10)) return;
+    f->seen = now;
+    uint32_t a = rd32(t + 8), b = a - (uint32_t)f->before;
+    b = (int32_t)(b - f->pos) > 0 ? a - (uint32_t)f->after : b;
+    if (b == a) return;
+    wr32(t + 8, b);
+    adj32(t + 16, a, b);
+}
 
 /* an IPv4 packet from the Amiga to the world */
 static void nat_send(uint8_t *ip, uint32_t n)
@@ -327,7 +477,9 @@ static void nat_send(uint8_t *ip, uint32_t n)
     struct nat *e = nat_out(pr, gport, now);
     if (!e) return;
     e->seen = now;
+    if (pr == 6 && (l4[13] & 0x12) == 0x02) { e->closing = e->invited = 0; e->peer = 0; }   /* a new connection from this port */
     if (pr == 6 && (l4[13] & 0x05)) e->closing = 1;       /* FIN or RST */
+    if (pr == 6 && rd16(l4 + 2) == 21) n = ftp_out(ip, n, hl, me, dst, now);
     wr32(ip + 12, me); adj32(ip + 10, src, me);
     if (pr == 6) { adj32(l4 + 16, src, me); wr16(l4, e->nport); adj16(l4 + 16, gport, e->nport); }
     else if (pr == 17) {
@@ -474,7 +626,7 @@ int bm_anet_from_wlan(const uint8_t *e, uint32_t n)
     else return 0;
     if ((nport < PORT_LO || nport >= PORT_LO + PORT_N) && (nport >= 1024 || pr == 1 || pi_port(nport))) return 0;
     struct nat *en = nat_in(pr, nport);
-    if (!en) return 0;
+    if (!en || (en->peer && en->peer != rd32(ip0 + 12))) return 0;
     static uint8_t b[BMHD_NET_FRAME];
     uint32_t len = rd16(ip0 + 2);
     if (len > n - 14) len = n - 14;
@@ -482,8 +634,10 @@ int bm_anet_from_wlan(const uint8_t *e, uint32_t n)
     memcpy(b, ip0, len);
     uint8_t *ip = b, *l4 = b + hl;
     en->seen = bm_wlan_ms();
+    en->invited = 0;
     if (pr == 6 && (l4[13] & 0x05)) en->closing = 1;
     uint32_t src = rd32(ip + 12);
+    if (pr == 6 && rd16(l4) == 21 && len >= hl + 20) ftp_in(l4, en->gport, src, en->seen);
     wr32(ip + 16, guest_ip); adj32(ip + 10, me, guest_ip);
     if (pr == 6) { adj32(l4 + 16, me, guest_ip); wr16(l4 + 2, en->gport); adj16(l4 + 16, nport, en->gport); }
     else if (pr == 17) {
@@ -589,6 +743,7 @@ void bm_anet_poll(void)
         lan_ip = 0; own_ms = own_wait = 0;
         guest_ip = GUEST_IP;
         memset(nat, 0, sizeof nat);
+        memset(ftp, 0, sizeof ftp);
         kprintf("[ANET] the Amiga's network: %s\n", lan_mode ? "own address in the home network" : "behind the Pi (10.0.2.15)");
     }
     static uint8_t f[BMHD_NET_FRAME];

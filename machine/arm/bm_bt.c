@@ -166,6 +166,9 @@ typedef struct {
     uint8_t  ds4_set;                 /* DS4: report rate and lamp sent */
     uint8_t  sw_full;                 /* Switch: times full mode (0x30) asked for */
     uint64_t sw_t;
+    /* v1.99: a Switch controller that answers, but sends nothing (sw_watch) */
+    uint8_t  sw_live;                 /* a report of its own came since full mode was asked for */
+    uint8_t  sw_step, sw_ack, sw_miss, sw_logged;
     uint32_t crc_ok, crc_bad;         /* DS4 0x11: reports whose CRC-32 matched / did not (16 bits were full after 17 minutes) */
     uint32_t want;                    /* buttons (bit 0-12) and directions (bit 16-19) it holds now */
     char     name[32];
@@ -992,13 +995,63 @@ static void sw_full_mode(conn_t *c)
     kprintf("[BT] %s: Switch - full reports (0x30) asked for\n", c->name[0] ? c->name : "controller");
 }
 
+/* v1.99: some copies of the Switch Pro Controller take the lamp and full mode,
+   answer both - and then never send a report. They seem to wait for more of what
+   the console says. So, only when nothing at all came for a second: the longer
+   start as Linux does it, each step after the answer to the one before; still
+   nothing: the simple mode 0x3F, and besides we keep asking for its state.
+   Every answer (0x21) carries the buttons. As soon as it sends reports by itself
+   the asking ends. */
+#define SW_POLL 9
+static void sw_cmd(conn_t *c, const uint8_t *d, int n)
+{
+    uint8_t b[24] = { 0xa2, 0x01, (uint8_t)(c->sw_count++ & 15), 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40 };
+    memcpy(b + 11, d, (size_t)n);
+    hid_out(c, b, 11 + n);
+    c->sw_ack = 0;
+    c->sw_t = now_ms();
+}
+static void sw_watch(uint64_t t)
+{
+    static const struct { uint8_t n, d[6]; } k[SW_POLL] = {
+        { 1, { 0x02 } },                               /* who are you */
+        { 2, { 0x08, 0x00 } },                         /* no shipping mode */
+        { 6, { 0x10, 0x3d, 0x60, 0x00, 0x00, 0x12 } }, /* the sticks' calibration */
+        { 2, { 0x40, 0x01 } },                         /* motion sensor on */
+        { 2, { 0x48, 0x01 } },                         /* rumble on */
+        { 2, { 0x03, 0x30 } },                         /* full reports */
+        { 2, { 0x30, 0x01 } },                         /* player 1 */
+        { 0, { 0 } },                                  /* a second for it to begin */
+        { 2, { 0x03, 0x3f } },                         /* simple reports */
+    };
+    for (int i = 0; i < MAXCONN; i++) {
+        conn_t *c = &conns[i];
+        if (!c->used || c->le || c->pad != PAD_SWITCH || !c->sw_full || c->sw_live || !c->int_r || c->int_cfg != 3 || acl_credits < 2) continue;
+        uint64_t d = t - c->sw_t;
+        const char *nm = c->name[0] ? c->name : "controller";
+        if (c->sw_step == SW_POLL) {
+            static const uint8_t ask = 0x00;           /* "only your state" */
+            if (c->sw_ack) { if (d < 15) continue; c->sw_miss = 0; }
+            else { if (d < (c->sw_miss < 10 ? 100u : 1000u)) continue; if (c->sw_miss < 200) c->sw_miss++; }
+            sw_cmd(c, &ask, 1);
+            continue;
+        }
+        if (!c->sw_step ? d < 1000 : k[c->sw_step - 1].n ? d < (c->sw_ack ? 60u : 400u) : d < 1000) continue;
+        if (!c->sw_step) kprintf("[BT] %s: answers, but sends no reports - the longer start\n", nm);
+        const uint8_t *q = k[c->sw_step].d; int n = k[c->sw_step].n;
+        if (n) sw_cmd(c, q, n); else c->sw_t = t;
+        if (q[0] == 0x03 && q[1] == 0x3f) { c->sw_full = 3; kprintf("[BT] %s: still none - simple reports, and its state is asked for\n", nm); }
+        c->sw_step++;
+    }
+}
+
 static void on_hid(conn_t *c, const uint8_t *p, int n)
 {
     if (n < 2 || p[0] != 0xa1) return;           /* DATA | INPUT */
     uint8_t id = p[1];
     const uint8_t *r = p + 2;
     int m = n - 2;
-    if (c->reports++ < 3) {
+    if (c->reports++ < 3 || (id == 0x21 && c->sw_step && c->sw_logged < 14 && ++c->sw_logged)) {
         char t[80]; int k = 0;
         for (int i = 0; i < n && i < 20; i++) { t[k++] = hexd[p[i] >> 4]; t[k++] = hexd[p[i] & 15]; t[k++] = ' '; }
         t[k] = 0;
@@ -1033,6 +1086,11 @@ static void on_hid(conn_t *c, const uint8_t *p, int n)
             return;
         }
         if (c->ask == 1 || c->ask == 2) return;  /* it will say in a moment */
+    }
+    if (id == 0x21) c->sw_ack = 1;
+    if ((id == 0x30 || id == 0x3f) && c->sw_full && !c->sw_live) {
+        c->sw_live = 1;
+        if (c->sw_step) kprintf("[BT] %s: sends reports now (%02x, step %d)\n", c->name[0] ? c->name : "controller", id, c->sw_step);
     }
     switch (id) {
     case 0x01: if (c->pad != PAD_SWITCH) { c->pad = PAD_DS4; pad_ds4(c, r, m); } break;
@@ -1694,6 +1752,7 @@ static void bt_step(void)
         if (bt_quiet(t)) break;
         le_service();
         back_watch(t);
+        sw_watch(t);
 #ifdef AGA_PI5
         rx_watch(t);
 #endif

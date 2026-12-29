@@ -279,11 +279,11 @@ static int kv_int(const char *t, const char *key, int def)
 static void kv_set(char *t, uint32_t *len, uint32_t cap, const char *key, const char *val)
 {
     int crlf = strstr(t, "\r\n") != NULL;
-    char line[160];
+    char line[400];
     int n = 0;
     for (const char *s = key; *s && n < 100; s++) line[n++] = *s;
     line[n++] = '=';
-    for (const char *s = val; *s && n < 150; s++) line[n++] = *s;
+    for (const char *s = val; *s && n < 390; s++) line[n++] = *s;
     if (crlf) line[n++] = '\r';
     line[n++] = '\n';
     line[n] = 0;
@@ -1117,13 +1117,15 @@ void bm_cfg_boot(void)
 /* ---- floppies --------------------------------------------------------- */
 
 #define FLP_MAX 256
-typedef struct { char name[64]; uint8_t dir; } flp_ent_t;
+#define NAME_N  (int)sizeof(((bm_file_t *)0)->name)     /* a name as bm_fat.c gives it (#77: 64 here cut long ones) */
+#define PATH_N  256                                     /* a whole path in the lists, the .uae and the drives */
+typedef struct { char name[NAME_N]; uint8_t dir; } flp_ent_t;
 static flp_ent_t *flp;
 static int    nflp;
-static char   flp_dir[160] = "amiga/adf";
+static char   flp_dir[PATH_N] = "amiga/adf";
 static int    flp_hdf;                      /* browsing amiga/hdf (DH0/DH1) */
 static uint8_t *flp_buf;                    /* one image, 1.76 MB */
-static char   drv_path[4][160];             /* what is in DF0..DF3, for the .uae */
+static char   drv_path[4][PATH_N];             /* what is in DF0..DF3, for the .uae */
 
 static int is_adf(const char *n)
 {
@@ -1222,7 +1224,7 @@ static int hdf_line_is(const char *q, int u, const char **path, int *pathn)
 
 const char *bm_hdf_drive_name(int u)
 {
-    static char n[4][64];
+    static char n[4][2 * NAME_N + 4];
     if (u < 0 || u > 3 || cur_cfg < 0) return "";
     n[u][0] = 0;
     for (const char *p = cfgs[cur_cfg].text; p && *p; ) {
@@ -1237,7 +1239,7 @@ const char *bm_hdf_drive_name(int u)
             else for (int i = 0; i < pn; i++) if (path[i] == '/' || path[i] == '\\' || path[i] == ':') b = i + 1;
             int k = 0;
             if (kind == 2) n[u][k++] = '[';
-            for (int i = b; i < pn && k < 61; i++) n[u][k++] = path[i];
+            for (int i = b; i < pn && k < (int)sizeof n[0] - 2; i++) n[u][k++] = path[i];
             if (kind == 2) n[u][k++] = ']';
             n[u][k] = 0;
         }
@@ -1250,13 +1252,13 @@ const char *bm_hdf_drive_name(int u)
    The choices: off, every .hdf in amiga/hdf, every folder in amiga/hdd.
    Choosing edits the .uae in memory; "Save" writes it and restarts. */
 #define HDC_MAX 96
-typedef struct { char name[64]; uint8_t vol; } hdc_t;
+typedef struct { char name[2 * NAME_N]; uint8_t vol; } hdc_t;      /* "FOLDER/FILE" */
 static hdc_t *hdc;
 static int    nhdc;
 
 /* images: amiga/hdf and one folder below it (an unpacked archive such as
    ClassicWB_FULL_v28/System.hdf), the name then "FOLDER/FILE.HDF" */
-static char hdc_sub[16][64];
+static char hdc_sub[16][NAME_N];
 static int  nhdc_sub;
 static const char *hdc_prefix;
 static int hdc_cb(const bm_file_t *f, void *v)
@@ -1293,7 +1295,7 @@ int bm_osd_hd_scan(void)
     nhdc = 0; nhdc_sub = 0; hdc_prefix = NULL;
     bm_fat_list("amiga/hdf", hdc_cb, NULL);
     for (int i = 0; i < nhdc_sub; i++) {
-        char p[96] = "amiga/hdf/";
+        char p[PATH_N] = "amiga/hdf/";
         sappend(p, hdc_sub[i], sizeof p);
         hdc_prefix = hdc_sub[i];
         bm_fat_list(p, hdc_cb, (void *)2);
@@ -1323,7 +1325,7 @@ int bm_osd_hd_get(int u)
     const char *n = bm_hdf_drive_name(u);
     if (!n[0]) return 0;
     int vol = n[0] == '[';
-    char nm[64];
+    char nm[2 * NAME_N + 4];
     scopy(nm, n + vol, sizeof nm);
     if (vol && nm[0]) nm[strlen(nm) - 1] = 0;
     for (int i = 0; i < nhdc; i++)
@@ -1332,7 +1334,7 @@ int bm_osd_hd_get(int u)
 }
 void bm_osd_hd_text(int u, char *buf, int n)
 {
-    char t[80];
+    char t[2 * NAME_N + 4];
     int i = bm_osd_hd_get(u);
     if (i >= 0) bm_osd_hd_choice_text(i, t, sizeof t);
     else scopy(t, bm_hdf_drive_name(u), sizeof t);
@@ -1363,7 +1365,7 @@ int bm_osd_hd_set(int u, int i)
     if (i > 0) {
         /* BMCA's lines: DH0 boots (priority 0), the others do not (-1) */
         const hdc_t *h = &hdc[i - 1];
-        char line[320];
+        char line[480];
         if (h->vol) {
             scopy(line, "filesystem2=rw,DH0:", sizeof line);
             line[17] = (char)('0' + u);
@@ -1403,12 +1405,12 @@ void bm_osd_hd_step(int u, int dir)
 #define CDC_MAX 128
 static hdc_t *cdc;
 static int    ncdc;
-static char   cd_want[160];               /* what the menu put in, "" = empty */
+static char   cd_want[PATH_N];               /* what the menu put in, "" = empty */
 static int    cd_want_ok;                 /* cd_want taken from the drive once */
 extern void bm_cd_insert(const char *path);
 extern const char *bm_cd_path(int which);
 static const char *cdc_prefix;
-static char   cdc_sub[16][64];
+static char   cdc_sub[16][NAME_N];
 static int    ncdc_sub;
 static int cdc_cb(const bm_file_t *f, void *v)
 {
@@ -1443,7 +1445,7 @@ int bm_osd_cd_scan(void)
     ncdc = 0; ncdc_sub = 0; cdc_prefix = NULL;
     bm_fat_list("amiga/iso", cdc_cb, NULL);
     for (int i = 0; i < ncdc_sub; i++) {
-        char p[96] = "amiga/iso/";
+        char p[PATH_N] = "amiga/iso/";
         sappend(p, cdc_sub[i], sizeof p);
         cdc_prefix = cdc_sub[i];
         bm_fat_list(p, cdc_cb, NULL);
@@ -1471,7 +1473,7 @@ int bm_osd_cd_get(void)
 {
     if (!cd_want[0]) return 0;
     for (int i = 0; i < ncdc; i++) {
-        char p[160] = "amiga/iso/";
+        char p[PATH_N] = "amiga/iso/";
         sappend(p, cdc[i].name, sizeof p);
         if (ieq(p, cd_want)) return i + 1;
     }
@@ -1488,14 +1490,14 @@ void bm_osd_cd_text(char *buf, int n)
 int bm_osd_cd_set(int i)
 {
     if (!sd_ok || i < 0 || i > ncdc) return -1;
-    char p[160] = "";
+    char p[PATH_N] = "";
     if (i > 0) { scopy(p, "amiga/iso/", sizeof p); sappend(p, cdc[i - 1].name, sizeof p); }
     if (ieq(p, cd_want)) return 0;
     scopy(cd_want, p, sizeof cd_want);
     bm_cd_insert(p);
     if (cur_cfg < 0) return 0;
     cfg_t *c = &cfgs[cur_cfg];
-    char v[176] = "";
+    char v[PATH_N + 8] = "";
     if (p[0]) { scopy(v, p, sizeof v); sappend(v, ",image", sizeof v); }
     kv_set(c->text, &c->len, CFG_CAP, "cdimage0", v);
     char f[96];
@@ -1637,7 +1639,7 @@ int bm_flp_new_blank(void)
         q = itoa_s(q, n);
         t = ".adf"; while (*t) *q++ = *t++;
         *q = 0;
-        char p[200];
+        char p[PATH_N + 100];
         path2(p, sizeof p, flp_dir, "/");
         int l = (int)strlen(p);
         scopy(p + l, name, (int)sizeof p - l);
@@ -1744,7 +1746,7 @@ static void flp_remember(int drive)
 {
     if (!sd_ok || cur_cfg < 0 || drive < 0 || drive > 3) return;
     cfg_t *c = &cfgs[cur_cfg];
-    char k[8] = "floppy0", v[160];
+    char k[8] = "floppy0", v[PATH_N];
     k[6] = (char)('0' + drive);
     const char *want = bm_flp_drive_name(drive)[0] ? drv_path[drive] : "";
     kv_get(c->text, k, v, sizeof v);
@@ -1762,7 +1764,7 @@ static void flp_remember(int drive)
 int bm_flp_insert(int i, int drive)
 {
     if (drive < 0 || drive > 3 || drive == real_flp_boot || i < 0 || i >= nflp || flp[i].dir) return -1;
-    char p[224];
+    char p[PATH_N + 100];
     scopy(p, flp_dir, sizeof p);
     sappend(p, "/", sizeof p);
     sappend(p, flp[i].name, sizeof p);
@@ -1804,7 +1806,7 @@ const char *bm_flp_drive_name(int drive)
    C:\Games\x.adf) - then the file of that name in amiga/adf */
 static void boot_floppy(int d, const char *v)
 {
-    char p[224];
+    char p[PATH_N + 100];
     if (!v[0]) return;
     if (ieqn(v, "amiga/adf/", 10)) { scopy(p, v, sizeof p); if (load_adf(p, d, 0) == 1) return; }
     const char *b = v;
@@ -1864,7 +1866,7 @@ void bm_cfg_boot_late(void)
     }
     for (int d = 0; d < nfloppy_boot; d++) {
         if (d == real_flp_boot) continue;            /* the ADF of the .uae stays noted there */
-        char v[160], k[8] = "floppy0";
+        char v[PATH_N], k[8] = "floppy0";
         k[6] = (char)('0' + d);
         kv_get(cfgs[cur_cfg].text, k, v, sizeof v);
         boot_floppy(d, v);

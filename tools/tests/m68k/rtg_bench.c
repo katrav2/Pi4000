@@ -101,13 +101,15 @@ int main(int argc, char **argv)
     if (argc < 3) { fprintf(stderr, "rtg_bench image.bin symbols.txt\n"); return 2; }
     mem = calloc(1, MEMSZ);
     FILE *f = fopen(argv[1], "rb"); size_t n = fread(mem + LOADAT, 1, 1 << 20, f); fclose(f);
-    uint32_t sym_install = 0, sym_page = 0;
+    uint32_t sym_install = 0, sym_page = 0, sym_c[7] = { 0 };
     char line[256]; f = fopen(argv[2], "r");
     while (fgets(line, sizeof line, f)) {
         unsigned a; char t, nm[200];
         if (sscanf(line, "%x %c %199s", &a, &t, nm) == 3) {
             if (!strcmp(nm, "rtg_install")) sym_install = a;
             if (!strcmp(nm, "bmhd_page")) sym_page = a;
+            static const char *const c[7] = { "rtgc_fillrect", "rtgc_invertrect", "rtgc_blitrect", "rtgc_blitrectnmc", "rtgc_blittemplate", "rtgc_blitpattern", "rtgc_blitp2d" };
+            for (int i = 0; i < 7; i++) if (!strcmp(nm, c[i])) sym_c[i] = a;
         }
     }
     fclose(f);
@@ -217,6 +219,14 @@ int main(int argc, char **argv)
         uint32_t c[16] = { 1, 1, 5, 2, 3, 2, 0xff, 9, BI, ri };
         call("BlitRect", rd(BI + 398, 4), c);
         check(ok && rd(mem + 128 + 20, 4) == 0x112233ff && rd(mem + 192 + 28, 4) == 0x112233ff, "FillRect, BlitRect in BGRA");
+    }
+    {   /* v1.99 (#74): the card's code as told to the kernel holds every hook */
+        uint32_t lo = rd(PAGE + 0x1f4, 4), hi = rd(PAGE + 0x1f8, 4); int ok = lo >= LOADAT && hi > lo && hi - lo < 0x10000;
+        static const int h[] = { 382, 390, 398, 406, 414, 430, 282, 286, 298 };
+        for (unsigned i = 0; i < sizeof h / sizeof *h; i++) if (rd(BI + h[i], 4) - lo >= hi - lo) ok = 0;
+        for (int i = 0; i < 7; i++) if (sym_c[i] - lo >= hi - lo) ok = 0;
+        if (sym_page - lo < hi - lo || sym_install - lo >= hi - lo) ok = 0;
+        check(ok, "the card's code is known to the kernel");
     }
     /* v1.21: the hardware sprite */
     check(rd(BI + 186, 4) & 1u, "BIF_HARDWARESPRITE");

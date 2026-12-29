@@ -28,7 +28,7 @@ extern void *tlsf;
 #define RUN_MAX 4096            /* folder files; images get exactly what they need */
 
 struct unit {
-    char      file[96];       /* "amiga/hdf/work.hdf", or the folder "amiga/hdd/Work" */
+    char      file[224];      /* "amiga/hdf/work.hdf", or the folder "amiga/hdd/Work" */
     int       folder;
     uint32_t  blocks;
     int       readonly;
@@ -92,7 +92,7 @@ static int add_unit(const char *dos, int dosn, const char *path, int pathn, int 
     memset(u, 0, sizeof *u);
     int bn;
     const char *b = base_of(path, pathn, &bn);
-    char name[64];
+    char name[96];
     scopy(name, b, bn, sizeof name);
     if (!name[0]) return -2;
     if (pathn > 10 && ieqn(path, "amiga/hdf/", 10)) scopy(u->file, path, pathn, sizeof u->file);
@@ -950,6 +950,15 @@ volatile uint64_t bm_hd_last_req;     /* when the Amiga last used a drive (switc
 static int cpu_saved = -1, cpu_set = -1;
 static void cpu_service(volatile struct bmhd_shared *s)
 {
+    {   /* v1.99: where the graphics card's 68k code is (frf_cpu_speed.h) */
+        extern uint32_t frf_card_lo, frf_card_size;
+        uint32_t lo = s->card_lo, hi = s->card_hi, n = lo && hi > lo && hi - lo < 0x10000u ? hi - lo : 0;
+        if (lo != frf_card_lo || n != frf_card_size) {
+            __atomic_store_n(&frf_card_size, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&frf_card_lo, lo, __ATOMIC_RELEASE);
+            __atomic_store_n(&frf_card_size, n, __ATOMIC_RELEASE);
+        }
+    }
     extern int bm_cpu_speed_get(int *pending), bm_cpu_speed_set(int i);
     extern void frf_speed_kick(void);
     static uint32_t issued;

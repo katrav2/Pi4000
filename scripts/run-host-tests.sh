@@ -63,7 +63,7 @@ for src in tests/*.c; do
             { sed -n '/^volatile int bm_log_want/,/^int bm_osd_log/p' machine/arm/bm_log.c
               sed -n '/^static int log_force;/,/^\/\* v1.77: how long/p' machine/arm/bm_log.c | sed '$d'; } > "$T/log_part.h"
             extra="-DBM_CFG_HOST_TEST -DBM_FAT_HOST_TEST -DASMSTUB(...)=((void)0) -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections" ;;
-        test_v171_padrows|test_v176_padprof|test_v177_quick|test_v179_kbjoy)                                                      # its bm-amiga.ini side too
+        test_v171_padrows|test_v176_padprof|test_v177_quick|test_v179_kbjoy|test_long_names)                                                      # its bm-amiga.ini side too
             sed 's/__asm__ volatile(/ASMSTUB(/g' machine/arm/bm_cfg.c > "$T/bm_cfg_host.c"
             extra="-DBM_CFG_HOST_TEST -DBM_FAT_HOST_TEST -DASMSTUB(...)=((void)0) -Itools/tests/stub -Imachine/arm -I$T -ffunction-sections -fdata-sections -Wl,--gc-sections -DROOT=\"$PWD\"" ;;
         test_v181_copskip|test_v181_copblit|test_v182_blitbeam|test_v186_planes) extra="-DFRF_VIRTUAL_AGA=1 $CORE" ;;

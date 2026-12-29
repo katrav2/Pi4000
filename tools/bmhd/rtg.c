@@ -945,6 +945,7 @@ ULONG rtg_ol_post(ULONG res, ULONG ver, const char *name)
 
 /* ---- install -------------------------------------------------------------- */
 
+extern char rtg_card_lo[], rtg_card_hi[];               /* bmhd.ld: all code of this file and its stubs */
 extern char rtgs_open[], rtgs_close[], rtgs_expunge[], rtgs_null[], rtgs_findcard[], rtgs_initcard[];
 
 void rtg_install(volatile struct bmhd_shared *m)
@@ -958,6 +959,9 @@ void rtg_install(volatile struct bmhd_shared *m)
     m->rtg.card = 0;
     m->rtg.width = m->rtg.height = m->rtg.bpr = m->rtg.addr = m->rtg.format = 0;
     m->cursor.on = 0;
+    m->card_hi = 0;                                     /* v1.99 (#74): not held back by the CPU speed */
+    m->card_lo = (ULONG)rtg_card_lo;
+    m->card_hi = (ULONG)rtg_card_hi;
     APTR v[7] = { rtgs_open, rtgs_close, rtgs_expunge, rtgs_null, rtgs_findcard, rtgs_initcard, (APTR)-1 };
     /* v1.33: also under the names with a path. Picasso96 versions that open
        "Picasso96/uaegfx.card" missed the card in memory (exec compares the

@@ -1,0 +1,74 @@
+/* #77: ADF, HDF and CD images with long names, with the real lists of
+ * bm_cfg.c and a card made up here. SPDX-License-Identifier: MIT */
+#include "bm_cfg_host.c"
+#include <assert.h>
+#include <stdio.h>
+static struct { const char *dir, *name; uint32_t size; int isdir; } c[40]; static int nc;
+static char last[512], cfgtext[CFG_CAP], cd_now[300];
+static void put(const char *d, const char *n, uint32_t s, int dir) { c[nc].dir = d; c[nc].name = n; c[nc].size = s; c[nc++].isdir = dir; }
+static void fill(bm_file_t *f, int i) { memset(f, 0, sizeof *f); strncpy(f->name, c[i].name, sizeof f->name - 1); f->size = c[i].size; f->is_dir = (uint8_t)c[i].isdir; }
+int bm_fat_list(const char *p, int (*cb)(const bm_file_t *, void *), void *v)
+{
+    int n = 0;
+    for (int i = 0; i < nc; i++) if (!strcmp(c[i].dir, p)) { bm_file_t f; fill(&f, i); n++; if (cb(&f, v)) break; }
+    return n;
+}
+int bm_fat_find(const char *p, bm_file_t *f)
+{
+    snprintf(last, sizeof last, "%s", p);
+    if (strstr(p, "amiga/config/")) { memset(f, 0, sizeof *f); return 0; }
+    for (int i = 0; i < nc; i++) { char q[512]; snprintf(q, sizeof q, "%s/%s", c[i].dir, c[i].name); if (!strcmp(p, q)) { fill(f, i); return 0; } }
+    return -1;
+}
+int bm_fat_read(const bm_file_t *f, void *b, uint32_t n) { (void)f; (void)b; return (int)n; }
+int bm_fat_write_at(bm_file_t *f, uint64_t o, const void *d, uint32_t n) { (void)f; (void)o; (void)d; (void)n; return 0; }
+int bm_fat_rewrite(bm_file_t *f, const void *d, uint32_t n) { (void)f; (void)d; (void)n; return 0; }
+int aga_disk_insert_image(int d, const uint8_t *b, uint32_t n) { (void)d; (void)b; (void)n; return 1; }
+int aga_boot_insert_adf(int d, const uint8_t *b, uint32_t n, int r) { (void)d; (void)b; (void)n; (void)r; return 0; }
+int aga_disk_drive_present(int d) { (void)d; return 1; }
+int aga_disk_writeback_take(int a, int b, uint8_t *p, uint32_t n, uint32_t *s, uint8_t *x) { (void)a; (void)b; (void)p; (void)n; (void)s; (void)x; return 0; }
+void bm_cd_insert(const char *p) { snprintf(cd_now, sizeof cd_now, "%s", p); }
+const char *bm_cd_path(int w) { (void)w; return cd_now; }
+
+int main(void)
+{
+    static const char *const wb[6] = { "Disk 1 of 6)(Install", "Disk 2 of 6)(Workbench", "Disk 3 of 6)(Extras", "Disk 4 of 6)(Storage", "Disk 5 of 6)(Locale", "Disk 6 of 6)(Fonts" };
+    static char nm[6][96], big[96], hdf[96], dir[96], iso[96];
+    for (int i = 0; i < 6; i++) { snprintf(nm[i], 96, "Workbench v3.1 rev 40.42 (1994)(Commodore)(M10)(%s)[!].adf", wb[i]); put("amiga/adf", nm[i], 901120, 0); }
+    memset(dir, 'd', 95); put("amiga/adf", dir, 0, 1);
+    static char sub[200]; snprintf(sub, sizeof sub, "amiga/adf/%s", dir);
+    memset(big, 'x', 91); strcpy(big + 91, ".adf"); put(sub, big, 901120, 0);
+    memset(hdf, 'h', 91); strcpy(hdf + 91, ".hdf"); put("amiga/hdf", hdf, 1 << 20, 0); put("amiga/hdf", dir, 0, 1);
+    static char hsub[200]; snprintf(hsub, sizeof hsub, "amiga/hdf/%s", dir); put(hsub, hdf, 1 << 20, 0);
+    memset(iso, 'i', 91); strcpy(iso + 91, ".iso"); put("amiga/iso", dir, 0, 1);
+    static char isub[200]; snprintf(isub, sizeof isub, "amiga/iso/%s", dir); put(isub, iso, 1 << 20, 0);
+
+    sd_ok = 1; cur_cfg = 0; ncfg = 1; cfgs[0].text = cfgtext; scopy(cfgs[0].file, "A4000.uae", sizeof cfgs[0].file);
+    strcpy(cfgtext, "floppy0=\r\nhardfile2=rw,DH1:amiga/hdf/b.hdf,0,0,0,512,-1,,uae1\r\n"); cfgs[0].len = (uint32_t)strlen(cfgtext);
+    flp = bm_alloc(FLP_MAX * sizeof *flp); flp_buf = bm_alloc(1802240); wb_buf = bm_alloc(1802240);
+
+    /* the six Workbench disks of the report, and what the .uae then says starts with it again */
+    assert(bm_flp_list() == 7 && bm_flp_is_dir(0));
+    for (int i = 0; i < 6; i++) {
+        assert(!strcmp(bm_flp_name(i + 1), nm[i]) && bm_flp_insert(i + 1, 0) == 1 && !strcmp(bm_flp_drive_name(0), nm[i]));
+        char v[PATH_N]; kv_get(cfgtext, "floppy0", v, sizeof v); assert(!strcmp(v, drv_path[0]));
+        drv_path[0][0] = 0; boot_floppy(0, v); assert(!strcmp(bm_flp_drive_name(0), nm[i]));
+    }
+    /* the longest name there is, in a folder with the longest name */
+    assert(bm_flp_open(0) == 1 && bm_flp_insert(0, 1) == 1 && !strcmp(bm_flp_drive_name(1), big));
+    { char v[PATH_N]; kv_get(cfgtext, "floppy1", v, sizeof v); assert(!strcmp(v, bm_flp_path(1)) && strlen(v) == 10 + 95 + 1 + 95); }
+    assert(bm_flp_up() == 7 && strstr(cfgtext, "hardfile2=rw,DH1:amiga/hdf/b.hdf,0,0,0,512,-1,,uae1\r\n"));
+
+    /* hard disk images: chosen, written, and found again */
+    assert(bm_osd_hd_scan() == 2);
+    for (int i = 1; i <= 2; i++) {
+        char t[400]; assert(bm_osd_hd_set(0, i) == 0 && bm_osd_hd_get(0) == i);
+        bm_osd_hd_choice_text(i, t, sizeof t); char l[600]; snprintf(l, sizeof l, "hardfile2=rw,DH0:amiga/hdf/%s,0,0,0,512,0,,uae0\r\n", t);
+        assert(strstr(cfgtext, l) && !strcmp(t + strlen(t) - 95, hdf));
+    }
+    /* a CD image in a folder */
+    assert(bm_osd_cd_choices() == 2 && bm_osd_cd_set(1) == 0 && bm_osd_cd_get() == 1);
+    { char l[400]; snprintf(l, sizeof l, "%s/%s", isub, iso); assert(!strcmp(cd_now, l)); strcat(l, ",image"); assert(strstr(cfgtext, l)); }
+    puts("ok");
+    return 0;
+}
