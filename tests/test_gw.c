@@ -86,7 +86,7 @@ int main(void)
     static uint8_t store[AGA_LIVE_TRACKS * AGA_LIVE_STRIDE];
     CHECK(aga_disk_insert(&A, 0, adfA, sizeof adfA, 0) == 0 && aga_disk_live(&A, 0, store) == 0);
     CHECK(aga_disk_insert(&A, 0, adfA, sizeof adfA, 0) == -5 && aga_disk_swap(&A, 0, adfA, sizeof adfA, 0) == -5);
-    struct gw_io io = { 0, drv_send, io_want, io_media, io_room, io_track, io_log };
+    struct gw_io io = { 0, drv_send, io_want, io_media, io_room, io_track, io_log, 0 };
     CHECK(sizeof store / GW_STRIDE == GW_TRACKS);
     gw_init(&G, &io, bits);
     prbw(0xff);
