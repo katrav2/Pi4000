@@ -3,7 +3,7 @@
  * in place of bm_xhci.c:
  *   host read  [file.adf  [first [last]]]   reads tracks, writes the good AmigaDOS sectors as an ADF
  *   host dump  [file.raw  [first [last]]]   reads tracks, writes each turn's bits as Pi4000 has them
- *   host watch [seconds]                    only says when a disk goes in or out
+ *   host watch [seconds]                    reads track 0 of each disk, says when a disk goes in or out
  * DEV=/dev/ttyACM0: a Greaseweazle; DEV=/dev/ttyUSB0 (the default): a
  * DrawBridge. compare.py puts two dumps side by side. SPDX-License-Identifier: MIT */
 #define _DEFAULT_SOURCE
@@ -92,7 +92,11 @@ int main(int argc, char **argv)
         while ((n = read(fd, buf, sizeof buf)) > 0) { if (is_gw) gw_rx(&W, buf, (unsigned)n, now_ms()); else db_rx(&D, buf, (unsigned)n, now_ms()); }
         if (is_gw) gw_run(&W, now_ms()); else db_run(&D, now_ms());
         if (state() != last_state) { static const char *const nm[6] = { "not found", "starting", "old firmware", "no drive", "no disk", "disk in" }; printf("[%6u] state: %s\n", now_ms() - t_start, nm[state()]); fflush(stdout); last_state = state(); }
-        if (watch) continue;
+        if (watch) {                         /* track 0 once after each disk in, as the Amiga reads it: a Greaseweazle F1 has something to compare with then */
+            if (state() == GW_DISK && inserted && !done[0]) { cur = 0; motor_wanted = 1; }
+            else if (motor_wanted && done[0]) { motor_wanted = 0; printf("[%6u] track 0 read: %u bits, %d/11 AmigaDOS sectors\n", now_ms() - t_start, got_bits[0], got_bits[0] >= 9000 ? decode(store[0], got_bits[0], 0, img) : 0); fflush(stdout); }
+            continue;
+        }
         if (state() == GW_DISK && cur < 0) { cur = first; motor_wanted = 1; t0 = now_ms(); deadline = now_ms() + 900000; }
         if (cur >= 0 && done[cur]) {
             unsigned nb = got_bits[cur];
