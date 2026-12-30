@@ -2,6 +2,13 @@
 
 Newest version at the top. Each section can be copied as it is into the text of a release.
 
+## v2.00-FDB (this fork, katrav2/Pi4000)
+
+Based on v2.00 of the original project (simplemusic-repo/Pi4000). FDB: floppy drive bridges.
+
+- **Real floppy disks on the Pi 3 and the Zero 2 W** (beta, read only): the Greaseweazle and the DrawBridge now work on their USB stack (TinyUSB) as well, with the same F11 → Drives → **Real floppy** row as on the Pi 4. On a Zero 2 W the adapter goes on a USB hub with the keyboard and the rest. Two errors of TinyUSB's serial driver were fixed on the way: the two FTDI status bytes are now taken out of every USB packet, not only the first of a transfer, and the FTDI chip is told apart correctly on this big-endian CPU. Tested on a Zero 2 W behind a USB 2.0 hub (keyboard, mouse and pad on it too) with a DrawBridge Plus (firmware 1.9) and a Greaseweazle F1 (firmware 1.6): several games and demos load, 2 tracks of 211 had to be read again, no data lost.
+- **Update from the menu** (F11 → System → Pi4000 update) still fetches the original project's releases: they do not have this.
+
 ## v2.00
 
 - **An LED for the floppy drives** (a user's wish; Pi 3, 4 and 400). `led_floppy=` with a GPIO number in `amiga/dat/bm-amiga.ini`: lit while a floppy drive's motor turns, like the light on a real one. With the same number as `led_disk=` one LED shows hard disks and floppies. [LEDS.md](LEDS.md).

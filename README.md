@@ -79,7 +79,7 @@ Fusion). The actual emulator comes from **Emu68** and **AGA-Storm** – see
 - Up to 4 floppy drives, floppies from `amiga/adf` with subfolders, inserted
   with **F12** or **Ctrl + Tab**; whatever the Amiga writes to a floppy (saved
   games …) ends up in the `.adf` file
-- **Real floppy disks** (beta, read only; Pi 4, 400 and 500): a PC floppy drive on a
+- **Real floppy disks** (beta, read only; Pi 4, 400, 500, 3 and Zero 2 W): a PC floppy drive on a
   Greaseweazle or DrawBridge – [docs/REAL-FLOPPY.md](docs/REAL-FLOPPY.md)
 - **Floppy drive sounds** (v1.67): the head, the motor, a disk going in and out –
   F11 → Sound → Floppy sounds, 0 to 100 % (off by default)

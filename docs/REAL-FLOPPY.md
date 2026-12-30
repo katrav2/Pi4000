@@ -6,11 +6,14 @@ a [Greaseweazle](https://github.com/keirf/greaseweazle/wiki) or a
 nothing is ever written to your disks, and the Amiga sees them as write
 protected.
 
-DrawBridge and the Greaseweazle F1 were added by katrav2.
+DrawBridge, the Greaseweazle F1 and the Pi 3 / Zero 2 W were added by katrav2.
 
 ## What you need
 
-- A Raspberry Pi **4, 400 or 500**. Not the Pi 3, 3A+ or Zero 2 W.
+- A Raspberry Pi **4, 400, 500**, **3** or **Zero 2 W**. The Zero 2 W has
+  only one USB port: put a USB hub on it for the adapter, the keyboard and the
+  rest. Tested on a Zero 2 W with a USB 2.0 hub, a DrawBridge Plus and a
+  Greaseweazle F1.
 - One of these adapters on USB, only one at a time:
   - a **Greaseweazle** (V4, V4.1, F7, F1 Plus or F1) with the latest firmware
     (`gw update` on the PC);
