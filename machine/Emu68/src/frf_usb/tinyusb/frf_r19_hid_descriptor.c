@@ -136,6 +136,11 @@ int frf_hid_gamepad_parse(struct frf_hid_map *out,const uint8_t *data,
         const bool relative=(raw&4u)!=0u;
         if(gamepad_depth && !is_const && !relative &&
            g.report_size>0u && g.report_size<=32u && variable) {
+          /* Pi4000: the same axis named more than once in one Input: the last
+             one is it. The DragonRise 0079:0011 says X, X, X, X, Y for its five
+             bytes: the first X is a constant 1, its cross is in the fourth
+             (Linux rewrites that descriptor, hid-dr.c). */
+          int first_axis=out->count,last_x=-1,last_y=-1;
           for(unsigned i=0;i<g.report_count && out->count<FRF_HID_FIELDS;++i) {
             uint32_t usage=local_usage(&l,i),page=g.usage_page;
             if(usage>>16u){page=usage>>16u;usage&=0xffffu;}
@@ -145,7 +150,10 @@ int frf_hid_gamepad_parse(struct frf_hid_map *out,const uint8_t *data,
                repeats or sparsely labels individual Usage items. */
             int kind=(page==9u)?BUTTON:kind_for(page,usage);
             if(!kind)continue;
-            struct frf_hid_field *f=&out->field[out->count++];
+            int again=kind==AXIS_X?last_x:kind==AXIS_Y?last_y:-1;
+            struct frf_hid_field *f=again>=first_axis?&out->field[again]:&out->field[out->count++];
+            if(kind==AXIS_X)last_x=(int)(f-out->field);
+            if(kind==AXIS_Y)last_y=(int)(f-out->field);
             f->bit=(uint16_t)(offset+i*g.report_size);
             f->width=(uint8_t)g.report_size;
             f->report_id=(uint8_t)g.report_id;
@@ -296,11 +304,9 @@ static int axis_direction(const struct frf_hid_map *m,int a,int32_t v,int32_t mi
     if(!cal[i].m) { s=i; cal[i].m=m; for(int k=0;k<CAL_AXES;++k) cal[i].seen[k]=0; }
   if(s==CAL_MAPS) return scale_direction(v,min,max);
   if(!cal[s].seen[a]) {
-    /* a rest at the very end of X or Y is no rest - the DragonRise
-       0079:0011 (a SNES-style pad, its cross on X/Y as 0/127/255) sends X = 1
-       in its first report, and with that as the centre left and right were
-       lost. Then the middle of the range is the centre. Not for Z/Rx: those of
-       a gameport adapter sit at an end for good when nothing is on them. */
+    /* a rest at the very end of X or Y is no rest: then the middle of the
+       range is the centre. Not for Z/Rx: those of a gameport adapter sit at an
+       end for good when nothing is on them. */
     int32_t c0=v,edge=range/16;
     if(a<2 && (v<=min+edge || v>=max-edge)) c0=min+range/2;
     cal[s].still[a]=c0!=v;
