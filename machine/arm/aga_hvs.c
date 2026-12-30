@@ -2394,6 +2394,9 @@ static const uint8_t osd_list_drives[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, O
 /* Pi 3 and Zero 2 W: no USB0: (their USB stack has no sticks for the Amiga yet) - the two rows are left out */
 static const uint8_t osd_list_drives_nousb[] = { OI_NFLOPPY, OI_FLTURBO, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_CD0, OI_CD0AUTO,
                                                  OI_HDINFO, OI_HDFNEW };
+/* Pi 3 and Zero 2 W with TinyUSB: no USB0:, but a real floppy drive (frf_tinyusb_floppy.c) */
+static const uint8_t osd_list_drives_nousb_real[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_CD0,
+                                                      OI_CD0AUTO, OI_HDINFO, OI_HDFNEW };
 static int osd_pick = -1, osd_pick_row;   /* DHn: the choice list is open (n), its row; 4 = CD0 */
 #define PICK_CD 4
 #define OSD_LIST(a) a, (int)sizeof(a)
@@ -3609,8 +3612,9 @@ static const uint8_t *osd_cat_list(int cat, int *n)
     case OI_CAT_MENU:    *n = (int)sizeof osd_list_menu;    return osd_list_menu;
     case OI_CAT_DRIVES: {
         extern volatile int bm_usb_host;              /* v1.57: USB0: only where there is one */
-        extern volatile int bm_gw_state __attribute__((weak));     /* the Greaseweazle's driver: Pi 4, 400, 500 */
-        if (!bm_usb_host || !&bm_gw_state) { *n = (int)sizeof osd_list_drives_nousb; return osd_list_drives_nousb; }
+        extern volatile int bm_gw_state __attribute__((weak));     /* the Greaseweazle's driver: bm_xhci.c, or frf_tinyusb_floppy.c */
+        if (!&bm_gw_state) { *n = (int)sizeof osd_list_drives_nousb; return osd_list_drives_nousb; }
+        if (!bm_usb_host) { *n = (int)sizeof osd_list_drives_nousb_real; return osd_list_drives_nousb_real; }
         *n = (int)sizeof osd_list_drives;  return osd_list_drives;
     }
     case OI_CAT_PAD:

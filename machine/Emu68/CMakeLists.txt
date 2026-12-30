@@ -427,6 +427,7 @@ if(FRF_USB_HOST)
                 ${CMAKE_SOURCE_DIR}/src/frf_usb/tinyusb/frf_r20_hardware_profile.c
                 ${CMAKE_SOURCE_DIR}/src/frf_usb/tinyusb/frf_tinyusb_xpad_vendor.c
                 ${CMAKE_SOURCE_DIR}/src/frf_usb/tinyusb/frf_tinyusb_audio.c
+                ${CMAKE_SOURCE_DIR}/src/frf_usb/tinyusb/frf_tinyusb_floppy.c
                 ${CMAKE_SOURCE_DIR}/src/frf_usb/frf_usb_mass_board.c
                 ${FRF_TUSB}/tusb.c
                 ${FRF_TUSB}/common/tusb_fifo.c
@@ -436,6 +437,7 @@ if(FRF_USB_HOST)
                 ${FRF_TUSB}/class/msc/msc_host.c
                 ${FRF_TUSB}/class/midi/midi_host.c
                 ${FRF_TUSB}/class/audio/audio_host.c
+                ${FRF_TUSB}/class/cdc/cdc_host.c
                 ${FRF_TUSB}/portable/synopsys/dwc2/hcd_dwc2.c
                 ${FRF_TUSB}/portable/synopsys/dwc2/dwc2_common.c)
             target_include_directories(Emu68.elf PRIVATE
@@ -448,7 +450,7 @@ if(FRF_USB_HOST)
             endif()
             foreach(FRF_TINYUSB_SRC tusb.c common/tusb_fifo.c host/usbh.c
                     host/hub.c class/hid/hid_host.c class/msc/msc_host.c
-                    class/midi/midi_host.c class/audio/audio_host.c
+                    class/midi/midi_host.c class/audio/audio_host.c class/cdc/cdc_host.c
                     portable/synopsys/dwc2/hcd_dwc2.c
                     portable/synopsys/dwc2/dwc2_common.c)
                 set_property(SOURCE ${FRF_TUSB}/${FRF_TINYUSB_SRC} APPEND PROPERTY
@@ -642,6 +644,12 @@ if(AGA_PISTORM)
                 ${CMAKE_SOURCE_DIR}/src/frf_usb/native/frf_native_keyboard.c)
             target_include_directories(Emu68.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/frf_usb/native ${CMAKE_SOURCE_DIR}/src/frf_usb)
             set_source_files_properties(${AGA_PISTORM}/arm/bm_xhci.c ${AGA_PISTORM}/arm/bm_msc.c ${AGA_PISTORM}/arm/bm_gw.c ${AGA_PISTORM}/arm/bm_db.c
+                PROPERTIES COMPILE_FLAGS "-Wno-unused-parameter -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
+        elseif(FRF_USB_TINYUSB)
+            # Pi 3 / Zero 2 W: a real floppy drive over TinyUSB (frf_tinyusb_floppy.c)
+            target_sources(Emu68.elf PRIVATE ${AGA_PISTORM}/arm/bm_gw.c ${AGA_PISTORM}/arm/bm_db.c)
+            set_source_files_properties(${AGA_PISTORM}/arm/bm_gw.c ${AGA_PISTORM}/arm/bm_db.c
+                ${CMAKE_SOURCE_DIR}/src/frf_usb/tinyusb/frf_tinyusb_floppy.c
                 PROPERTIES COMPILE_FLAGS "-Wno-unused-parameter -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0")
         endif()
         # v1.28: WLAN (bm_wlan.c) and the network on it (bm_net.c, lwIP - BSD)
