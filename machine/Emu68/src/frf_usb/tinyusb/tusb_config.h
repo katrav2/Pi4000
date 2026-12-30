@@ -25,6 +25,13 @@
 #define CFG_TUH_AUDIO_MAX 1
 #define CFG_TUH_AUDIO_PROTOCOLS 3
 #define CFG_TUH_AUDIO_STREAM_BUFSIZE 2048
+/* Pi4000: a real floppy drive (frf_tinyusb_floppy.c): a Greaseweazle (CDC ACM)
+ * or a DrawBridge (FTDI). The serial settings are sent by frf_tinyusb_floppy.c
+ * itself (no CFG_TUH_CDC_LINE_*_ON_ENUM). 16 KB in: ~80 ms of a 2 Mbaud stream. */
+#define CFG_TUH_CDC 2
+#define CFG_TUH_CDC_FTDI 1
+#define CFG_TUH_CDC_RX_BUFSIZE 16384
+#define CFG_TUH_CDC_TX_BUFSIZE 1024
 /* 2W_Amiga: hub + keyboard + stick + pad + sound card (with its own HID)
  * came close to hcd_dwc2's default 16 open endpoints (EP0s included) */
 #define CFG_TUH_DWC2_ENDPOINT_MAX 32u
