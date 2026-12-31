@@ -258,6 +258,7 @@ void     aga_disk_live_writable(aga_t *a, int drive, int on);               /* t
 void     aga_disk_live_wprot(aga_t *a, int drive, int wp);                  /* the disk's tab, as the adapter sees it */
 int      aga_disk_live_wwant(aga_t *a, int drive, const uint16_t **words, unsigned *n, unsigned *gen);   /* a track written, or -1 */
 void     aga_disk_live_wdone(aga_t *a, int drive, unsigned gen, int ok);    /* it is on the disk (or not): DSKBLK */
+int      aga_disk_wprot(const aga_t *a, int drive);                         /* what the Amiga sees: 1 write protected */
 int      aga_disk_inserted(const aga_t *a, int drive);
 int      aga_disk_active(const aga_t *a);
 const uint8_t *aga_disk_image(const aga_t *a, int drive, uint32_t *size, int *dirty);

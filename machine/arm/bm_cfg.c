@@ -825,6 +825,12 @@ static int real_flp = -1, real_flp_boot = -1;
 int  bm_osd_realflp(void) { return real_flp; }
 int  bm_osd_realflp_boot(void) { return real_flp_boot; }
 void bm_osd_realflp_step(int dir) { real_flp = (real_flp + 1 + dir + 3) % 3 - 1; }
+/* ... and whether the Amiga may write to it (realfloppy_write=), off by default. Taken over at the start too:
+   the adapter's port is set for it then (a DrawBridge holds the bytes back with CTS while it writes) */
+static int real_flpw, real_flpw_boot;
+int  bm_osd_realflpw(void) { return real_flpw; }
+int  bm_osd_realflpw_boot(void) { return real_flpw_boot; }
+void bm_osd_realflpw_step(int dir) { (void)dir; real_flpw = !real_flpw; }
 
 static volatile int first_start_pending;   /* v0.91: no data partition - made in bm_cfg_boot_late, on screen */
 
@@ -996,6 +1002,8 @@ static void card_load(void)
                     if (v >= 25 && v <= 300) bm_mouse_pct = v; }
         kv_get(ini_text, "realfloppy", c, sizeof c);
         real_flp = real_flp_boot = ieq(c, "df0") ? 0 : ieq(c, "df1") ? 1 : -1;
+        kv_get(ini_text, "realfloppy_write", c, sizeof c);
+        real_flpw = real_flpw_boot = ieq(c, "on");
         kv_get(ini_text, "turbo", c, sizeof c);
         if (c[0]) floppy_turbo = !(ieq(c, "off") || ieq(c, "0") || ieq(c, "false"));
         kv_get(ini_text, "bluetooth", c, sizeof c);   /* Pi4000: off = radio and UART0 left alone */
@@ -2074,6 +2082,8 @@ void bm_cfg_boot_late(void)
     if (real_flp_boot >= 0) {
         extern int bm_real_setup(int drive) __attribute__((weak));
         extern volatile int bm_gw_state __attribute__((weak));
+        extern void bm_real_writable(int on) __attribute__((weak));
+        if (bm_real_writable) bm_real_writable(real_flpw_boot);      /* before the drive: the adapter's port is set by it */
         if (!&bm_gw_state || !bm_real_setup || real_flp_boot >= nfloppy_boot || bm_real_setup(real_flp_boot)) real_flp_boot = -1;
     }
     for (int d = 0; d < nfloppy_boot; d++) {
@@ -2138,7 +2148,7 @@ int  bm_osd_hdmi_changed(void) { return hdmi_native != hdmi_native_boot; }
 void bm_osd_hdmi_native_set(int on) { if (hdmi_native >= 0) hdmi_native = on >= 0 && on <= 4 && on != 3 ? on : 4; }
 int  bm_osd_needs_restart(void)
 {
-    return sel_cfg != cur_cfg || hd_changed || real_flp != real_flp_boot || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot || bm_osd_fakeid_changed() ||
+    return sel_cfg != cur_cfg || hd_changed || real_flp != real_flp_boot || real_flpw != real_flpw_boot || nfloppy != nfloppy_boot || hdmi_native != hdmi_native_boot || bm_osd_fakeid_changed() ||
            msys.kick != msys_boot.kick || msys.ecs != msys_boot.ecs ||
            msys.ntsc != msys_boot.ntsc || msys.chip_kb != msys_boot.chip_kb || msys.z2_mb != msys_boot.z2_mb || msys.z3_mb != msys_boot.z3_mb;
 }
@@ -2722,6 +2732,7 @@ static int save_all(const int disp[BMD_N])
         itoa_s(b, pseudo_ms); kv_set(ini_text, &ini_len, INI_CAP, "stereodelay", b); }
     kv_set(ini_text, &ini_len, INI_CAP, "quickstart", qs_on ? "on" : "off");
     kv_set(ini_text, &ini_len, INI_CAP, "realfloppy", real_flp < 0 ? "off" : real_flp ? "df1" : "df0");
+    kv_set(ini_text, &ini_len, INI_CAP, "realfloppy_write", real_flpw ? "on" : "off");
     kv_set(ini_text, &ini_len, INI_CAP, "turbo", floppy_turbo ? "on" : "off");
     kv_set(ini_text, &ini_len, INI_CAP, "cpu", cpu_speeds[bm_cpu_speed_get(NULL)].key);
     { extern volatile int bm_follow_on; kv_set(ini_text, &ini_len, INI_CAP, "smoothscroll", bm_follow_on == 2 ? "hdmi" : bm_follow_on ? "on" : "off"); }

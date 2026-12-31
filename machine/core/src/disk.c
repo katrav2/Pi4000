@@ -234,6 +234,10 @@ void aga_disk_live_media(aga_t *a, int drive, int in)
     dr->changed = 1;
     dr->bitpos = 0; dr->bitcnt = 0; dr->pos = 0;
 }
+int aga_disk_wprot(const aga_t *a, int drive)
+{
+    return a && a->dsk && drive >= 0 && drive < AGA_MAX_DRIVES ? a->dsk->drv[drive].wprot : 1;
+}
 void aga_disk_live_writable(aga_t *a, int drive, int on)
 {
     disk_drive_t *dr = &a->dsk->drv[drive];

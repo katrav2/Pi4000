@@ -23,6 +23,10 @@ extern int  bm_real_want(int *motor) __attribute__((weak));
 extern void bm_real_media(int in) __attribute__((weak));
 extern uint8_t *bm_real_room(int track) __attribute__((weak));
 extern void bm_real_track(int track, unsigned nbits, int good) __attribute__((weak));
+extern int  bm_real_write(void) __attribute__((weak));                   /* writing switched on: CTS flow control */
+extern int  bm_real_wwant(const uint16_t **w, unsigned *n, unsigned *gen) __attribute__((weak));
+extern void bm_real_wdone(unsigned gen, int ok) __attribute__((weak));
+extern void bm_real_wprot(int wp) __attribute__((weak));
 
 volatile int bm_gw_state;                    /* for the menu: enum gw_state (aga_hvs.c, bm_cfg.c) */
 
@@ -53,7 +57,7 @@ static struct {
     uint8_t *bits;
     uint32_t told;                           /* ms: "not used" said */
     /* counters for the log */
-    uint32_t rx, tx, tx_lost, rx_max, last_stat, rx_logged;
+    uint32_t rx, tx, tx_lost, rx_max, last_stat, rx_logged, tx_logged;
 } fdb;
 
 static void ctl_add(uint8_t rt, uint8_t rq, uint16_t val, uint16_t idx, const uint8_t *data, uint16_t len, uint16_t wait)
@@ -115,6 +119,11 @@ static uint8_t *fdb_room(void *c, int t) { (void)c; return bm_real_room(t); }
 static void fdb_track(void *c, int t, unsigned n, int g) { (void)c; bm_real_track(t, n, g); }
 static void gw_log_(const char *w, int a, int b, int d) { LOG("[GW] %s: %d %d %d\n", w, a, b, d); }
 static void db_log_(const char *w, int a, int b, int d) { LOG("[DB] %s: %d %d %d\n", w, a, b, d); }
+static int fdb_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *g) { (void)c; return bm_real_wwant(w, n, g); }
+static void fdb_wdone(void *c, unsigned g, int ok) { (void)c; bm_real_wdone(g, ok); }
+static void fdb_wprot(void *c, int wp) { (void)c; bm_real_wprot(wp); }
+static unsigned fdb_tx_room(void *c) { (void)c; return tuh_cdc_write_available(fdb.idx); }
+static int fdb_writing(void) { return bm_real_write && bm_real_wwant && bm_real_write(); }
 static void db_reset_(void *c)               /* DTR off and on again: the Arduino starts anew (its reset hangs on DTR) */
 {
     (void)c;
@@ -132,7 +141,7 @@ static void fdb_setup(void)
         ctl_add(0x40, 0, 0, 0, 0, 0, 0);
         ctl_add(0x40, 3, 1, 0, 0, 0, 0);
         ctl_add(0x40, 4, 8, 0, 0, 0, 0);
-        ctl_add(0x40, 2, 0, 0, 0, 0, 0);
+        ctl_add(0x40, 2, 0, fdb_writing() ? 0x0100 : 0, 0, 0, 0);     /* writing: RTS/CTS - the firmware holds the bytes back */
         ctl_add(0x40, 9, 1, 0, 0, 0, 0);
         ctl_add(0x40, 1, 0x0303, 0, 0, 0, 0);
     } else {
@@ -147,14 +156,17 @@ static void fdb_setup(void)
 }
 static void fdb_start(uint32_t ms)           /* the menu has a real drive: off it goes */
 {
-    struct gw_io io = { 0, fdb_send, fdb_want, fdb_media, fdb_room, fdb_track,
-                        fdb.db ? db_log_ : gw_log_, fdb.db ? db_reset_ : 0 };
+    struct gw_io io = { .send = fdb_send, .want = fdb_want, .media = fdb_media, .room = fdb_room, .track = fdb_track,
+                        .log = fdb.db ? db_log_ : gw_log_, .reset = fdb.db ? db_reset_ : 0 };
+    if (fdb.db && fdb_writing()) {           /* writing: a DrawBridge so far */
+        io.wwant = fdb_wwant; io.wdone = fdb_wdone; io.wprot = fdb_wprot; io.tx_room = fdb_tx_room;
+    }
     fdb_setup();
     if (fdb.db) db_init(&fdb.dbs, &io, fdb.bits); else gw_init(&fdb.gw, &io, fdb.bits);
     fdb.on = 1; fdb.ready = 0; fdb.found = 0; bm_gw_state = GW_STARTING;
-    fdb.rx = fdb.tx = fdb.tx_lost = fdb.rx_max = fdb.rx_logged = 0;
+    fdb.rx = fdb.tx = fdb.tx_lost = fdb.rx_max = fdb.rx_logged = fdb.tx_logged = 0;
     fdb.last_stat = ms;
-    LOG("[FDB] %s started\n", fdb.db ? "DrawBridge" : "Greaseweazle");
+    LOG("[FDB] %s started%s\n", fdb.db ? "DrawBridge" : "Greaseweazle", fdb.db && fdb_writing() ? ", writing on (CTS)" : "");
 }
 
 static int is_db(uint16_t vid, uint16_t pid) { return vid == 0x0403 && (pid == 0x6001 || pid == 0x6015); }  /* FT232R, FT231X: a DrawBridge, or another FTDI cable */
@@ -216,12 +228,13 @@ void frf_tinyusb_floppy_task(void)
     }
     if (fdb.db) db_run(&fdb.dbs, ms); else gw_run(&fdb.gw, ms);
     bm_gw_state = fdb_state();
-    if (ms - fdb.last_stat >= 10000u && fdb.rx != fdb.rx_logged) {     /* what went through: for log.txt */
-        fdb.last_stat = ms; fdb.rx_logged = fdb.rx;
-        LOG("[FDB] state %d: in %u bytes (FIFO up to %u of %u), out %u (%u lost), control failed %u, reads %u, retries %u\n",
+    if (ms - fdb.last_stat >= 10000u && (fdb.rx != fdb.rx_logged || fdb.tx != fdb.tx_logged)) {     /* what went through: for log.txt */
+        fdb.last_stat = ms; fdb.rx_logged = fdb.rx; fdb.tx_logged = fdb.tx;
+        LOG("[FDB] state %d: in %u bytes (FIFO up to %u of %u), out %u (%u lost), control failed %u, reads %u, retries %u, writes %u (%u failed)\n",
             fdb_state(), (unsigned)fdb.rx, (unsigned)fdb.rx_max, (unsigned)CFG_TUH_CDC_RX_BUFSIZE,
             (unsigned)fdb.tx, (unsigned)fdb.tx_lost, (unsigned)ctl.failed,
-            (unsigned)(fdb.db ? fdb.dbs.reads : fdb.gw.reads), (unsigned)(fdb.db ? fdb.dbs.retries : fdb.gw.retries));
+            (unsigned)(fdb.db ? fdb.dbs.reads : fdb.gw.reads), (unsigned)(fdb.db ? fdb.dbs.retries : fdb.gw.retries),
+            (unsigned)(fdb.db ? fdb.dbs.writes : 0u), (unsigned)(fdb.db ? fdb.dbs.wfails : 0u));
         fdb.rx_max = 0;
     }
 }

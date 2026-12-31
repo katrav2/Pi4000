@@ -2244,7 +2244,7 @@ enum { OI_SCAN, OI_SHAPE, OI_MASK, OI_LOOK, OI_SIZE, OI_SCALE, OI_BRIGHT, OI_GAM
        OI_PAD_INFO, OI_PAD_PORT, OI_PAD_FIRE, OI_PAD_FIRE2, OI_PAD_UP, OI_PAD_AUTO, OI_PAD_RATE, OI_KB_AUTO, OI_PAD_HELD, OI_PI_TEMP, OI_STEREO, OI_MOUSE_SPEED, OI_AFILTER, OI_HDFNEW, OI_PI_MHZ, OI_AUDCH, OI_EMURAM, OI_CPUSPEED, OI_CD0, OI_RCTRL,
        OI_BT_ON, OI_BT_STATE, OI_BT_SCAN, OI_BT_DEV0, OI_BT_DEV1, OI_BT_DEV2, OI_BT_DEV3, OI_BT_PAIRED,
        OI_WLAN_ON, OI_WLAN_NET, OI_WLAN_STATE, OI_WLAN_ADDR, OI_WLAN_SMB, OI_WLAN_SMBPW, OI_WLAN_AMIGA, OI_LAN, OI_CD0AUTO, OI_PAD_MENU, OI_CHIPSPEED, OI_USB, OI_USBAUTO, OI_FLSOUND, OI_CDMUSIC, OI_FOLLOW, OI_PAD_DEF, OI_PP_SET, OI_PP_SAVE, OI_PP_DEL, OI_QUICK, OI_REALFLP,
-       OI_PAD_CD32, OI_PSEUDO, OI_PSDELAY, OI_Z2RAM, OI_UPDATE, OI_LOG, OI_FAKEID, OI_RTG32,
+       OI_PAD_CD32, OI_PSEUDO, OI_PSDELAY, OI_Z2RAM, OI_UPDATE, OI_LOG, OI_FAKEID, OI_RTG32, OI_REALFLPW,
        OI_CF_SAVE, OI_CF_DEL, OI_CF_0, OI_CF_LAST = OI_CF_0 + 15,       /* v2.04: configurations (bm_conf.h) */
        OI_PS_DEV, OI_PS_ALL, OI_PS_UP, OI_PS_DOWN, OI_PS_LEFT, OI_PS_RIGHT, OI_PS_S, OI_PS_E, OI_PS_W, OI_PS_N,
        OI_PS_L1, OI_PS_R1, OI_PS_L2, OI_PS_R2, OI_PS_L3, OI_PS_R3, OI_PS_SELECT, OI_PS_START, OI_PS_HOME, OI_PS_RESET,
@@ -2263,7 +2263,7 @@ static const char *const osd_label[OI_N] = {
     "Controller", "Amiga port", "Fire", "Fire 2", "Jump", "Autofire", "Autofire rate", "Keyboard autofire", "Buttons held", "Temperature", "Stereo", "Mouse speed", "Audio filter", "New hard disk", "Clock (measured)", "Sound channels", "Emu68 RAM", "CPU speed", "CD0", "Right Ctrl",
     "Bluetooth", "Status", "Search controllers", "Found 1", "Found 2", "Found 3", "Found 4", "Paired",
     "WLAN", "Network", "Status", "File page", "Share", "Share password", "Amiga in network", "LAN cable", "CD0 automatic", "Menu button", "Chip RAM speed", "USB stick", "USB automatic", "Floppy sounds", "CD music", "Smooth scrolling", "Set to default", "My setup", "Save setup as", "Delete my setup", "Quick start", "Real floppy",
-    "CD32 pad", "Pseudo stereo", "Stereo delay", "Fast RAM", "Pi4000 update", "Log", "Compatibility", "RTG 32 bit",
+    "CD32 pad", "Pseudo stereo", "Stereo delay", "Fast RAM", "Pi4000 update", "Log", "Compatibility", "RTG 32 bit", "Write real disks",
     "Save as", "Delete", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
     "Device", "Assign all", "Up", "Down", "Left", "Right", "Cross / A", "Circle / B", "Square / X", "Triangle / Y",
     "L1", "R1", "L2", "R2", "L3 (stick)", "R3 (stick)", "Select", "Start", "Home / PS", "Remove setup",
@@ -2283,7 +2283,7 @@ static const char *const osd_label_de[OI_N] = {
     "Controller", "Amiga-Port", "Feuer", "Feuer 2", "Springen", "Dauerfeuer", "Dauerfeuer-Rate", "Tastatur-Dauerfeuer", "Gedrueckt", "Temperatur", "Stereo", "Maus-Tempo", "Audiofilter", "Neue Festplatte", "Takt (gemessen)", "Tonkanaele", "Emu68-RAM", "CPU-Tempo", "CD0", "Rechte Strg",
     "Bluetooth", "Status", "Controller suchen", "Gefunden 1", "Gefunden 2", "Gefunden 3", "Gefunden 4", "Gekoppelt",
     "WLAN", "Netzwerk", "Status", "Dateiseite", "Freigabe", "Freigabe-Passwort", "Amiga im Netz", "LAN-Kabel", "CD0 automatisch", "Menue-Taste", "Chip-RAM-Tempo", "USB-Stick", "USB automatisch", "Floppy-Geraeusche", "CD-Musik", "Ruhiges Scrollen", "Standard setzen", "Mein Setup", "Setup speichern", "Mein Setup weg", "Schnellstart", "Echtes Laufwerk",
-    "CD32-Pad", "Pseudo-Stereo", "Stereo-Verzoeg.", "Fast-RAM", "Pi4000-Update", "Log", "Kompatibilitaet", "RTG 32 Bit",
+    "CD32-Pad", "Pseudo-Stereo", "Stereo-Verzoeg.", "Fast-RAM", "Pi4000-Update", "Log", "Kompatibilitaet", "RTG 32 Bit", "Echt beschreiben",
     "Speichern als", "Loeschen", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
     "Geraet", "Alle zuweisen", "Hoch", "Runter", "Links", "Rechts", "Kreuz / A", "Kreis / B", "Quadrat / X", "Dreieck / Y",
     "L1", "R1", "L2", "R2", "L3 (Stick)", "R3 (Stick)", "Select", "Start", "Home / PS", "Setup loeschen",
@@ -2455,7 +2455,7 @@ static void osd_cf_scan(void);
 static int osd_bt_forget;           /* Gekoppelt: second Enter forgets them all */
 static int osd_hd_scanned;          /* amiga/hdf + amiga/hdd read once per menu opening */
 /* like BMCA: how many floppy drives, and DH0-DH15 (an image, a folder or off) */
-static const uint8_t osd_list_drives[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_DH4, OI_DH5, OI_DH6, OI_DH7, OI_DH8, OI_DH9,
+static const uint8_t osd_list_drives[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, OI_REALFLPW, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_DH4, OI_DH5, OI_DH6, OI_DH7, OI_DH8, OI_DH9,
                                            OI_DH10, OI_DH11, OI_DH12, OI_DH13, OI_DH14, OI_DH15, OI_CD0, OI_CD0AUTO,
                                            OI_USB, OI_USBAUTO, OI_HDINFO, OI_HDFNEW };   /* v1.57: the USB stick */
 /* Pi 3 and Zero 2 W: no USB0: (their USB stack has no sticks for the Amiga yet) - the two rows are left out */
@@ -2463,7 +2463,7 @@ static const uint8_t osd_list_drives_nousb[] = { OI_NFLOPPY, OI_FLTURBO, OI_DH0,
                                                  OI_DH10, OI_DH11, OI_DH12, OI_DH13, OI_DH14, OI_DH15, OI_CD0, OI_CD0AUTO,
                                                  OI_HDINFO, OI_HDFNEW };
 /* Pi 3 and Zero 2 W with TinyUSB: no USB0:, but a real floppy drive (frf_tinyusb_floppy.c) */
-static const uint8_t osd_list_drives_nousb_real[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_DH4, OI_DH5, OI_DH6, OI_DH7, OI_DH8, OI_DH9,
+static const uint8_t osd_list_drives_nousb_real[] = { OI_NFLOPPY, OI_FLTURBO, OI_REALFLP, OI_REALFLPW, OI_DH0, OI_DH1, OI_DH2, OI_DH3, OI_DH4, OI_DH5, OI_DH6, OI_DH7, OI_DH8, OI_DH9,
                                                       OI_DH10, OI_DH11, OI_DH12, OI_DH13, OI_DH14, OI_DH15, OI_CD0,
                                                       OI_CD0AUTO, OI_HDINFO, OI_HDFNEW };
 static int osd_pick = -1, osd_pick_row;   /* DHn: the choice list is open (n), its row; PICK_CD = CD0 */
@@ -3250,6 +3250,18 @@ static void osd_value_text(int item, char *buf)
         s = st == BM_UPD_NONE ? (osd_en() ? "Newest version" : "Neueste Version") : (osd_en() ? "Enter: look for one" : "Enter: suchen");
         break;
     }
+    case OI_REALFLPW: {  /* writing to the real drive's disks: Off, On (disk protected) ... */
+        extern int bm_osd_realflpw(void), bm_osd_realflpw_boot(void), bm_osd_realflp_boot(void);
+        extern int bm_real_wp(void) __attribute__((weak));
+        extern volatile int bm_gw_state __attribute__((weak));
+        int on = bm_osd_realflpw(), e = osd_en();
+        if (on != bm_osd_realflpw_boot()) s = on ? (e ? "On (restart)" : "An (Neustart)") : (e ? "Off (restart)" : "Aus (Neustart)");
+        else if (!on) s = e ? "Off" : "Aus";
+        else if (bm_osd_realflp_boot() >= 0 && &bm_gw_state && bm_gw_state == 5 && bm_real_wp)   /* 5: GW_DISK, a disk in */
+            s = bm_real_wp() ? (e ? "On (protected)" : "An (geschuetzt)") : (e ? "On" : "An");
+        else s = e ? "On" : "An";
+        break;
+    }
     case OI_FAKEID: {    /* what Amiga software takes Pi4000 for (boards/frf_fakeid.c) */
         int on = bm_osd_fakeid();
         s = !bm_osd_fakeid_changed() ? (on ? "UAE" : osd_en() ? "Off" : "Aus")
@@ -3642,6 +3654,7 @@ static void osd_change(int item, int dir)
     case OI_CHIPRAM: bm_osd_chip_step(dir); return;
     case OI_Z2RAM:   bm_osd_z2_step(dir); return;
     case OI_FAKEID:  bm_osd_fakeid_step(dir); return;
+    case OI_REALFLPW: { extern void bm_osd_realflpw_step(int); bm_osd_realflpw_step(dir); return; }
     case OI_FASTRAM: case OI_EMURAM: return;    /* Pi4000: only shown - always the most */
     case OI_LANG:    bm_osd_lang_step(dir); return;
     case OI_AUDIO_OUT: {   /* v1.22: HDMI, Klinke, USB - USB only with a USB sound device there */

@@ -4056,7 +4056,7 @@ int aga_disk_drive_present(int drive)
 }
 
 /* ---- Pi4000: a real floppy drive (bm_gw.c, on core 1) in place of an ADF drive ---- */
-static int real_drive = -1;
+static int real_drive = -1, real_write;
 static uint8_t *real_store, *real_bits;
 int bm_real_setup(int drive)                 /* before the Amiga runs */
 {
@@ -4066,9 +4066,10 @@ int bm_real_setup(int drive)                 /* before the Amiga runs */
     if (!real_store || !real_bits) { kprintf("[GW] out of memory\n"); return -2; }
     lock();
     int r = aga_disk_live(aga, drive, real_store);
+    if (r == 0) aga_disk_live_writable(aga, drive, real_write);
     unlock();
     if (r == 0) real_drive = drive;
-    kprintf("[GW] DF%d: is a real drive (%d)\n", drive, r);
+    kprintf("[GW] DF%d: is a real drive (%d), writing %s\n", drive, r, real_write ? "on" : "off");
     return r;
 }
 uint8_t *bm_real_bits(void) { return real_drive >= 0 ? real_bits : NULL; }
@@ -4080,6 +4081,23 @@ void bm_real_media(int in)
 }
 uint8_t *bm_real_room(int t) { lock(); uint8_t *p = aga_disk_live_room(aga, real_drive, t); unlock(); return p; }
 void bm_real_track(int t, unsigned nbits, int good) { lock(); aga_disk_live_track(aga, real_drive, t, nbits, good); unlock(); }
+/* writing to it (bm_db.c): switched on in the menu, taken over at the start (before bm_real_setup) */
+void bm_real_writable(int on)
+{
+    real_write = on ? 1 : 0;
+    if (real_drive < 0) return;
+    lock(); aga_disk_live_writable(aga, real_drive, real_write); unlock();
+    kprintf("[GW] DF%d: writing %s\n", real_drive, real_write ? "on" : "off");
+}
+int bm_real_write(void) { return real_drive >= 0 && real_write; }        /* the adapter's port is set for it (CTS) */
+int bm_real_wp(void) { return real_drive >= 0 ? aga_disk_wprot(aga, real_drive) : 1; }   /* for the menu */
+int bm_real_wwant(const uint16_t **w, unsigned *n, unsigned *gen)
+{
+    if (!real_write) return -1;
+    lock(); int t = aga_disk_live_wwant(aga, real_drive, w, n, gen); unlock(); return t;
+}
+void bm_real_wdone(unsigned gen, int ok) { lock(); aga_disk_live_wdone(aga, real_drive, gen, ok); unlock(); }
+void bm_real_wprot(int wp) { lock(); aga_disk_live_wprot(aga, real_drive, wp); unlock(); }
 
 #ifdef FRF_VIRTUAL_AGA
 int aga_boot_insert_adf(int drive, const uint8_t *adf, uint32_t size, int wprot)
