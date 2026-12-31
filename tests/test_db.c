@@ -214,12 +214,19 @@ static int good_sectors(const uint8_t *want, int t, uint32_t at_, int words)   /
 }
 /* the Amiga writes track t of adf, as trackdisk would: the words of a turn by DMA.
    *early: DSKBLK came before the adapter was done with it */
+static int gap_first;                        /* as trackdisk lays it out: the gap, then the sectors up to the very end */
 static int wdma(uint8_t *adf, int t, int *early)
 {
     uint8_t *was = disk_in; unsigned keep = wr_n[t];
     disk_in = adf; wr_n[t] = 0; make_track(t); wr_n[t] = keep; disk_in = was;
     int words = (int)(tn + 15) / 16;
     for (int i = 0; i < 2 * words; i++) chip[0x40000 + i] = tb[i];
+    if (gap_first) {                         /* 11 sectors of 8704 bits, then the gap: the gap goes first */
+        unsigned sec = 11u * 8704u, gap = (tn - sec) / 16u * 16u;
+        for (unsigned i = 0; i < gap / 8u; i++) chip[0x40000 + i] = 0xAA;
+        for (unsigned i = 0; i < sec / 8u; i++) chip[0x40000 + gap / 8u + i] = tb[i];
+        words = (int)((gap + sec) / 16u);
+    }
     seek(t); A.adkcon = 0; blk = 0;
     int before = wdone_n;
     dsk_write(&A, DSKPTH, 0x0004); dsk_write(&A, DSKPTL, 0x0000);
@@ -334,6 +341,9 @@ int main(void)
             CHECK(track_ok(adfC, t));                                         /* read back: what was written */
         }
         CHECK(track_ok(adfA, 2));                                             /* the others as they were */
+        gap_first = 1;                                                        /* the last sector ends where the words end */
+        for (int t = 30; t < 160; t += 41) { CHECK(wdma(adfB, t, &early) && !early && wdone_ok); CHECK(track_ok(adfB, t)); }
+        gap_first = 0;
         printf("  %d tracks written (up to %d bytes for '}'), read back good\n", w_count, w_bytes_max);
         /* the firmware cannot keep up: the Amiga goes on, the track is read again from the disk */
         w_answer = 'X';

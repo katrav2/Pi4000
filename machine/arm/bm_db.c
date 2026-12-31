@@ -138,20 +138,24 @@ static unsigned db_join(uint8_t *b, unsigned n, unsigned idx)
    looked at three late, through a window of the last seven, and each nibble
    carries the time counted for the pulse before: the same steps as
    FloppyBridge's writeCurrentTrackPrecomp(), which this firmware is made for,
-   so that what lands on the disk is the same. Past the end the bits go on
-   as 1010... */
-struct db_rd { const uint16_t *w; unsigned nbytes, pos; int bit; };
+   so that what lands on the disk is the same. Each nibble running one pulse
+   behind, the last bits would not be written: as FloppyBridge does, 8 bytes
+   of gap (0xAA) follow the Amiga's words - trackdisk's last sector ends right
+   at the end of them. Past those the bits go on as 1010... */
+#define DB_FILL 8u
+struct db_rd { const uint16_t *w; unsigned n, nbytes, pos; int bit; uint8_t fill0; };
 static int db_rbit(struct db_rd *r)
 {
     int v;
     if (r->pos >= r->nbytes) v = -1;
+    else if (r->pos >= r->n) v = (r->pos == r->n ? r->fill0 : 0xAA) >> r->bit & 1;
     else v = (r->pos & 1 ? r->w[r->pos >> 1] : r->w[r->pos >> 1] >> 8) >> r->bit & 1;
     if (--r->bit < 0) { r->bit = 7; r->pos++; }
     return v >= 0 ? v : (r->bit & 1 ? 0 : 1);
 }
 unsigned db_precomp(uint8_t *out, unsigned room, const uint16_t *words, unsigned n, int precomp)
 {
-    struct db_rd r = { words, 2u * n, 0, 7 };
+    struct db_rd r = { words, 2u * n, 2u * n + DB_FILL, 0, 7, (uint8_t)(n && (words[n - 1] & 1) ? 0x2A : 0xAA) };   /* no 11 at the seam */
     unsigned o = 0;
     int last = 2;
     uint8_t seq = 0xAA;
