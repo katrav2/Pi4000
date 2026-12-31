@@ -76,7 +76,12 @@ static void mfm_track(const uint8_t *adf, int t)
 static int x_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *g) { (void)c; if (wpend < 0) return -1; *w = wtrk; *n = wtrk_n; *g = wgen_; return wpend; }
 static void x_wdone(void *c, unsigned g, int ok) { (void)c; if (g != wgen_ || wpend < 0) return; wresult = ok; done[wpend] = 0; wpend = -1; }
 static void x_wprot(void *c, int wp) { (void)c; if (wp != wprot_seen) printf("[%6u] the disk is %s\n", now_ms() - t_start, wp ? "WRITE PROTECTED" : "writable"); wprot_seen = wp; }
-static unsigned x_tx_room(void *c) { (void)c; int q = 0; ioctl(fd, TIOCOUTQ, &q); return q < 2048 ? (unsigned)(2048 - q) : 0u; }
+static unsigned x_tx_room(void *c)
+{
+    (void)c;
+    if (getenv("TXQ")) { int q = 0, lim = atoi(getenv("TXQ")); ioctl(fd, TIOCOUTQ, &q); return q < lim ? (unsigned)(lim - q) : 0u; }
+    return 1u << 20;                         /* write() waits for room itself (CTS, or the USB side) */
+}
 /* sectors out of a turn, for the ADF */
 static int at_(const uint8_t *b, unsigned i) { return b[i >> 3] >> (7u - (i & 7u)) & 1; }
 static uint32_t rd32(const uint8_t *b, unsigned n, unsigned i) { uint32_t v = 0; for (int k = 0; k < 32; k++) { v = v << 1 | (uint32_t)at_(b, i % n); i++; } return v; }

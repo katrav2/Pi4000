@@ -31,7 +31,7 @@
 #define CFG_TUH_CDC 2
 #define CFG_TUH_CDC_FTDI 1
 #define CFG_TUH_CDC_RX_BUFSIZE 16384
-#define CFG_TUH_CDC_TX_BUFSIZE 1024
+#define CFG_TUH_CDC_TX_BUFSIZE 4096   /* writing to a Greaseweazle: ~400 KB/s while the disk turns, 10 ms ahead */
 /* 2W_Amiga: hub + keyboard + stick + pad + sound card (with its own HID)
  * came close to hcd_dwc2's default 16 open endpoints (EP0s included) */
 #define CFG_TUH_DWC2_ENDPOINT_MAX 32u
