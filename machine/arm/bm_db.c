@@ -14,6 +14,11 @@
  *   '{'        the same for older firmware: one byte, the index (bit 7) and
  *              two codes (bits 6-5, 4-3). A DrawBridge Plus never begins it.
  *   'x'        ends a stream: "XYZx1" follows; ignored otherwise
+ *   '}'        since 1.8, the motor on: write a track. 'Y' (or 'N': write
+ *              protected), then the length (2 bytes) and whether to wait for
+ *              the index (no); '!', then the bytes (db_precomp), and at the
+ *              end '1', or 'X' (they came too late), 'Y' (framing), 'Z'
+ *              (overrun). The firmware holds the bytes back with CTS.
  * As FloppyBridge (WinUAE) does, a disk that went is noticed by a stream
  * without index, and only then asked for with '^'.
  * SPDX-License-Identifier: MIT */
@@ -125,8 +130,53 @@ static unsigned db_join(uint8_t *b, unsigned n, unsigned idx)
     for (unsigned i = 0; i < (len + 7u) / 8u; i++) b[i] = b[i + FROM / 8u];
     return len;
 }
+/* ---- a track to write, coded for '}' --------------------------------------
+   Two pulses a byte, the first in the low nibble. A nibble: bits 0-1 the time
+   to the pulse (0: 4 us, 1: 6, 2: 8, 3: 10), bit 2 the pulse a little early,
+   bit 3 a little late (precompensation: two pulses close together push each
+   other apart on the disk, so they are written further apart). The bits are
+   looked at three late, through a window of the last seven, and each nibble
+   carries the time counted for the pulse before: the same steps as
+   FloppyBridge's writeCurrentTrackPrecomp(), which this firmware is made for,
+   so that what lands on the disk is the same. Past the end the bits go on
+   as 1010... */
+struct db_rd { const uint16_t *w; unsigned nbytes, pos; int bit; };
+static int db_rbit(struct db_rd *r)
+{
+    int v;
+    if (r->pos >= r->nbytes) v = -1;
+    else v = (r->pos & 1 ? r->w[r->pos >> 1] : r->w[r->pos >> 1] >> 8) >> r->bit & 1;
+    if (--r->bit < 0) { r->bit = 7; r->pos++; }
+    return v >= 0 ? v : (r->bit & 1 ? 0 : 1);
+}
+unsigned db_precomp(uint8_t *out, unsigned room, const uint16_t *words, unsigned n, int precomp)
+{
+    struct db_rd r = { words, 2u * n, 0, 7 };
+    unsigned o = 0;
+    int last = 2;
+    uint8_t seq = 0xAA;
+    while (r.pos < r.nbytes) {
+        if (o >= room) return 0;
+        uint8_t byte = 0;
+        for (int i = 0; i < 2; i++) {
+            int count = 0;
+            do { seq = (uint8_t)(((seq << 1) & 0x7F) | db_rbit(&r)); count++; }
+            while (!(seq & 0x08) && r.pos < r.nbytes + 8u);
+            if (count < 2) count = 2;                 /* 11: not MFM */
+            if (count > 5) count = 5;                 /* the longest it writes: 00001 */
+            int pc = 0;
+            if (precomp) pc = (seq & 0x3E) == 0x28 ? 0x04 : (seq & 0x3E) == 0x0A ? 0x08 : 0;
+            byte |= (uint8_t)(((last - 2) | pc) << (i * 4));
+            last = count;
+        }
+        out[o++] = byte;
+    }
+    return o;
+}
 /* ---- commands ------------------------------------------------------------ */
 static void db_say(struct db *g, const char *t, int a, int b, int d) { if (g->io.log) g->io.log(t, a, b, d); }
+/* after a '^' that found a disk: its write-protect tab, for the Amiga */
+static void db_tab(struct db *g) { if (g->io.wprot && g->have >= 2 && g->got[0] == '1') g->io.wprot(g->io.c, g->got[1] == '1'); }
 static void db_cmd(struct db *g, uint32_t ms, const uint8_t *p, unsigned n, unsigned need)
 {
     g->cmd = p[0]; g->need = need; g->have = 0; g->got[0] = 0;
@@ -236,7 +286,7 @@ void db_run(struct db *g, uint32_t ms)
         g->cyl = 0; g->motor = 0; g->other = -1; g->seen = g->idle = ms;
         if (g->had) {
             DASK(2, '^');
-            if (!DISK_IN) db_lost(g);
+            if (!DISK_IN) db_lost(g); else db_tab(g);
         }
         g->state = g->had ? GW_DISK : GW_NO_DISK; g->had = 0;
         for (;;) {
@@ -249,9 +299,60 @@ void db_run(struct db *g, uint32_t ms)
                     g->state = GW_DISK; g->idle = g->seen = ms;
                     db_say(g, "disk in", 0, 0, 0);
                     g->io.media(g->io.c, 1);
+                    db_tab(g);
                     break;
                 }
                 DSLEEP(g->adv ? 700u : 2000u);
+            }
+            /* ---- a track the Amiga wrote goes first: it waits for its DSKBLK ---- */
+            g->wtrack = -1;
+            if (g->io.wwant) {
+                const uint16_t *w; unsigned n;
+                g->wtrack = g->io.wwant(g->io.c, &w, &n, &g->wgen);
+                if (g->wtrack >= 0) {
+                    g->wlen = db_precomp(g->bits, 2u * GW_RAW, w, n, g->wtrack >> 1 >= 40);    /* its words are not needed after this */
+                    g->wok = 0; g->idle = ms; g->other = -1;
+                    if (!g->wlen || g->wlen > 0xffffu) db_say(g, "write: track too long (track, words)", g->wtrack, (int)n, 0);
+                }
+            }
+            if (g->wtrack >= 0) {
+                if (!g->wlen || g->wlen > 0xffffu) goto written;
+                if (!g->motor) { DASK(1, '+'); g->motor = 1; }
+                if (g->cyl != g->wtrack >> 1) {
+                    DASK(1, '#', (uint8_t)('0' + (g->wtrack >> 1) / 10), (uint8_t)('0' + (g->wtrack >> 1) % 10));
+                    if (!YES) { db_say(g, "write: seek refused (cylinder)", g->wtrack >> 1, 0, 0); DASK(1, '.'); g->cyl = 0; goto written; }
+                    g->cyl = g->wtrack >> 1;
+                }
+                DASK(1, (uint8_t)(g->wtrack & 1 ? '[' : ']'));
+                DASK(2, '}');
+                if (!YES || g->have < 2 || g->got[1] != 'Y') {
+                    if (YES && g->have >= 2 && g->got[1] == 'N') {
+                        db_say(g, "write: the disk is write protected (track)", g->wtrack, 0, 0);
+                        if (g->io.wprot) g->io.wprot(g->io.c, 1);
+                    } else db_say(g, "write: refused (track, answer)", g->wtrack, g->got[0], g->have >= 2 ? g->got[1] : 0);
+                    goto written;
+                }
+                DASK(1, (uint8_t)(g->wlen >> 8), (uint8_t)g->wlen, 0);          /* not from the index: as the Amiga does */
+                if (g->have < 1 || g->got[0] != '!') { db_say(g, "write: no go (track, answer)", g->wtrack, g->got[0], 0); goto written; }
+                g->cmd = '}'; g->need = 1; g->have = 0; g->got[0] = 0; g->busy = 1; g->sent = ms;     /* its answer at the end */
+                for (g->wpos = 0; g->wpos < g->wlen;) {
+                    DWAIT(!g->io.tx_room || g->io.tx_room(g->io.c) > 0 || !g->busy);
+                    if (!g->busy) break;                                      /* it answered early: an error */
+                    {   unsigned k = g->wlen - g->wpos, r = g->io.tx_room ? g->io.tx_room(g->io.c) : 64u;
+                        if (k > r) k = r;
+                        if (k > 64u) k = 64u;
+                        g->io.send(g->io.c, g->bits + g->wpos, k);
+                        g->wpos += k; g->sent = ms; }
+                }
+                DWAIT(!g->busy);
+                g->wok = g->got[0] == '1';
+                if (!g->wok) db_say(g, "write failed (track, answer: X too late, Y framing, Z overrun)", g->wtrack, g->got[0], 0);
+            written:
+                g->writes++;
+                if (!g->wok) g->wfails++;
+                g->io.wdone(g->io.c, g->wgen, g->wok);
+                g->wtrack = -1; g->idle = g->seen = ms;
+                continue;
             }
             /* ---- a disk: what does the Amiga want? ---- */
             {
@@ -274,6 +375,7 @@ void db_run(struct db *g, uint32_t ms)
                         DASK(2, '^');
                         if (!DISK_IN) { db_gone(g); continue; }
                     }
+                    db_tab(g);
                 }
                 DSLEEP(2);
                 continue;
@@ -324,6 +426,7 @@ void db_run(struct db *g, uint32_t ms)
             if (g->noidx) {                                   /* no index: is the disk still in? */
                 DASK(2, '^');
                 if (!DISK_IN) { db_say(g, "no index, no disk (track)", g->track, 0, 0); db_gone(g); continue; }
+                db_tab(g);
                 db_say(g, "no index (track)", g->track, 0, 0);
             }
             {

@@ -243,14 +243,21 @@ int      aga_disk_insert(aga_t *a, int drive, const uint8_t *adf, uint32_t size,
 int      aga_disk_swap(aga_t *a, int drive, const uint8_t *adf, uint32_t size, int wprot); /* disk-change interval, copies */
 
 void     aga_disk_eject(aga_t *a, int drive);
-/* Pi4000: a drive with real disks in it. store: AGA_LIVE_TRACKS * AGA_LIVE_STRIDE bytes, the caller's. Read only. */
+/* Pi4000: a drive with real disks in it. store: AGA_LIVE_TRACKS * AGA_LIVE_STRIDE bytes, the caller's.
+   Write protected unless writing is switched on and the disk's own tab allows it. */
 #define AGA_LIVE_TRACKS 168
 #define AGA_LIVE_STRIDE 13312
+#define AGA_LIVE_WMAX   0x3fff                                              /* words of one write DMA, as DSKLEN can say */
 int      aga_disk_live(aga_t *a, int drive, uint8_t *store);
 void     aga_disk_live_media(aga_t *a, int drive, int in);
 int      aga_disk_live_want(aga_t *a, int drive, int *motor);              /* a track the Amiga waits for, or -1 */
 uint8_t *aga_disk_live_room(aga_t *a, int drive, int track);               /* where to put it; 0: it is there already */
 void     aga_disk_live_track(aga_t *a, int drive, int track, uint32_t nbits, int good);
+/* writing: the Amiga's DSKBLK comes only with aga_disk_live_wdone() */
+void     aga_disk_live_writable(aga_t *a, int drive, int on);               /* the menu's switch */
+void     aga_disk_live_wprot(aga_t *a, int drive, int wp);                  /* the disk's tab, as the adapter sees it */
+int      aga_disk_live_wwant(aga_t *a, int drive, const uint16_t **words, unsigned *n, unsigned *gen);   /* a track written, or -1 */
+void     aga_disk_live_wdone(aga_t *a, int drive, unsigned gen, int ok);    /* it is on the disk (or not): DSKBLK */
 int      aga_disk_inserted(const aga_t *a, int drive);
 int      aga_disk_active(const aga_t *a);
 const uint8_t *aga_disk_image(const aga_t *a, int drive, uint32_t *size, int *dirty);

@@ -26,6 +26,11 @@ struct gw_io {
     void (*track)(void *c, int track, unsigned nbits, int good);    /* it is there */
     void (*log)(const char *what, int a, int b, int d);
     void (*reset)(void *c);                  /* start the adapter again (DrawBridge: DTR); may be 0 */
+    /* writing (DrawBridge so far); all may be 0: read only */
+    int  (*wwant)(void *c, const uint16_t **words, unsigned *n, unsigned *gen);   /* a track the Amiga wrote, -1 none */
+    void (*wdone)(void *c, unsigned gen, int ok);                                 /* it is on the disk, or not */
+    void (*wprot)(void *c, int wp);          /* the disk's write-protect tab, each time it is seen */
+    unsigned (*tx_room)(void *c);            /* bytes send() takes at once now; 0 pointer: any */
 };
 
 struct gw {

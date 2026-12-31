@@ -169,6 +169,13 @@ typedef struct disk_drive {
     uint32_t  bitpos;
     uint16_t  shift;
     int       bitcnt;
+    /* Pi4000: writing to a real disk. The words of a write DMA are kept as
+       they come; DSKBLK waits until the adapter has them on the disk */
+    int       live_wr;                /* writing switched on in the menu */
+    uint16_t *live_w;                 /* AGA_LIVE_WMAX words */
+    int       live_wstate;            /* 0 none, 1 taking words, 2 the adapter has them */
+    int       live_wtrack, live_wn;
+    unsigned  live_wgen;              /* one more for every track handed over */
 } disk_drive_t;
 
 typedef struct disk {

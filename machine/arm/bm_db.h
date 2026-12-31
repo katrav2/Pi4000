@@ -35,10 +35,17 @@ struct db {
     unsigned nbits, best_bits, idx[2]; int best, nidx, enough, noidx;
     uint32_t t1;
     uint32_t reads, retries;
+    /* a track the Amiga wrote: coded for '}' into bits (nothing is read meanwhile) */
+    int wtrack, wok;
+    unsigned wgen, wlen, wpos;
+    uint32_t writes, wfails;
 };
 void db_init(struct db *g, const struct gw_io *io, uint8_t *bits);     /* plugged in; bits: 2 * GW_RAW bytes */
 void db_rx(struct db *g, const uint8_t *b, unsigned n, uint32_t ms);
 void db_run(struct db *g, uint32_t ms);      /* again and again, never waits */
 /* for the tests: the length of the turn in bits that start at the index; 0 if none is found */
 unsigned db_turn(const uint8_t *bits, unsigned nbits);
+/* a track the Amiga wrote (n MFM words) coded for the '}' command, precomp: from cylinder 40 in;
+   the bytes, 0 if they do not fit into room */
+unsigned db_precomp(uint8_t *out, unsigned room, const uint16_t *words, unsigned n, int precomp);
 #endif

@@ -207,20 +207,59 @@ int aga_disk_live(aga_t *a, int drive, uint8_t *store)
     if (!d || drive < 0 || drive >= AGA_MAX_DRIVES || !store) return -1;
     aga_disk_eject(a, drive);
     disk_drive_t *dr = &d->drv[drive];
+    if (!dr->live_w) dr->live_w = calloc(AGA_LIVE_WMAX, sizeof(uint16_t));
+    if (!dr->live_w) return -3;
     dr->live_store = store;
     dr->live = 1;
     dr->sectors = 11;
     dr->wprot = 1;
+    dr->live_wstate = 0;
     return 0;
+}
+/* a track handed to the adapter is let go of: the Amiga's DSKBLK comes now */
+static void live_wend(aga_t *a, disk_drive_t *dr)
+{
+    if (dr->live_wstate == 2) aga_intreq_set(a, INTF_DSKBLK);
+    dr->live_wstate = 0;
 }
 void aga_disk_live_media(aga_t *a, int drive, int in)
 {
     disk_drive_t *dr = &a->dsk->drv[drive];
     if (!dr->live) return;
     for (int i = 0; i < AGA_LIVE_TRACKS; i++) { dr->live_bits[i] = 0; dr->live_bad[i] = 0; }
+    if (dr->live_wstate == 2) aga_logf(a, "disk: DF%d: disk out before track %d was written", drive, dr->live_wtrack);
+    live_wend(a, dr);
+    dr->wprot = 1;                   /* until the adapter has seen the tab of this one */
     dr->inserted = in;
     dr->changed = 1;
     dr->bitpos = 0; dr->bitcnt = 0; dr->pos = 0;
+}
+void aga_disk_live_writable(aga_t *a, int drive, int on)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    dr->live_wr = on ? 1 : 0;
+    if (!on) dr->wprot = 1;
+}
+void aga_disk_live_wprot(aga_t *a, int drive, int wp)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    if (dr->live) dr->wprot = (wp || !dr->live_wr || !dr->inserted) ? 1 : 0;
+}
+int aga_disk_live_wwant(aga_t *a, int drive, const uint16_t **words, unsigned *n, unsigned *gen)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    if (!dr->live || dr->live_wstate != 2) return -1;
+    *words = dr->live_w; *n = (unsigned)dr->live_wn; *gen = dr->live_wgen;
+    return dr->live_wtrack;
+}
+void aga_disk_live_wdone(aga_t *a, int drive, unsigned gen, int ok)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    if (!dr->live || dr->live_wstate != 2 || gen != dr->live_wgen) return;
+    int t = dr->live_wtrack;
+    if (t >= 0 && t < AGA_LIVE_TRACKS) { dr->live_bad[t] = 0; __atomic_store_n(&dr->live_bits[t], 0u, __ATOMIC_RELEASE); }   /* read again from the disk */
+    if (!ok) aga_logf(a, "disk: DF%d: track %d could not be written", drive, t);
+    live_wend(a, dr);
 }
 static int live_track(const disk_drive_t *dr) { int t = dr->cyl * 2 + dr->side; return t < AGA_LIVE_TRACKS ? t : AGA_LIVE_TRACKS - 1; }
 int aga_disk_live_want(aga_t *a, int drive, int *motor)
@@ -243,6 +282,17 @@ void aga_disk_live_track(aga_t *a, int drive, int track, uint32_t nbits, int goo
     __atomic_store_n(&dr->live_bits[track], nbits, __ATOMIC_RELEASE);
 }
 static void dma_finished(aga_t *a, disk_drive_t *dr);
+/* one word the Amiga writes: kept for the adapter, unless the disk is protected */
+static void live_wword(aga_t *a, disk_drive_t *dr)
+{
+    disk_t *d = a->dsk;
+    if (!dr->wprot && dr->live_w) {
+        if (dr->live_wstate == 0) { dr->live_wstate = 1; dr->live_wn = 0; dr->live_wtrack = live_track(dr); }
+        if (dr->live_wstate == 1 && dr->live_wn < AGA_LIVE_WMAX) dr->live_w[dr->live_wn++] = chip_rd16(a, d->dskpt);
+    }
+    d->dskpt += 2;
+    if (--d->dma_left <= 0) dma_finished(a, dr);
+}
 /* bits pass the head, as in Paula: every 16 make a word, and with WORDSYNC on
    a word starts anew behind each sync, wherever in the turn it comes */
 static void head_bits(aga_t *a, disk_drive_t *dr, int words)
@@ -252,6 +302,8 @@ static void head_bits(aga_t *a, disk_drive_t *dr, int words)
     uint32_t len = __atomic_load_n(&dr->live_bits[t], __ATOMIC_ACQUIRE);
     int sel = d->selected == (int)(dr - d->drv);
     if (!len) {                                              /* still on its way: the disk turns, nothing is read */
+        for (int k = 0; k < words && d->dma_active && d->dma_write && aga_dma_enabled(a, DMAF_DSKEN); k++)
+            live_wword(a, dr);                               /* but it can be written to: a format needs no reading */
         dr->pos += DSK_WORDS_PER_LINE;
         if (dr->pos >= DSK_TRACK_WORDS_DD) { dr->pos = 0; if (sel && a->hooks.disk_index) a->hooks.disk_index(a->hooks.user, (int)(dr - d->drv)); }
         return;
@@ -260,8 +312,8 @@ static void head_bits(aga_t *a, disk_drive_t *dr, int words)
     if (dr->bitpos >= len) dr->bitpos = 0;
     for (int n = words * 16; n > 0; n--) {
         int dma_ok = d->dma_active && aga_dma_enabled(a, DMAF_DSKEN);
-        if (dma_ok && d->dma_write) {                        /* write protected: the words go nowhere */
-            if (!(n & 15)) { d->dskpt += 2; if (--d->dma_left <= 0) dma_finished(a, dr); }
+        if (dma_ok && d->dma_write) {                        /* to the adapter; write protected: nowhere */
+            if (!(n & 15)) live_wword(a, dr);
         } else {
             dr->shift = (uint16_t)(dr->shift << 1 | (b[dr->bitpos >> 3] >> (7u - (dr->bitpos & 7u)) & 1));
             dr->bitcnt++;
@@ -497,6 +549,7 @@ void dsk_reset(aga_t *a)
     for (int i = 0; i < AGA_MAX_DRIVES; i++) {
         d->drv[i].motor = 0; d->drv[i].mfm_valid = 0; d->drv[i].pos = 0;
         d->drv[i].cyl = 0; d->drv[i].side = 0;
+        d->drv[i].live_wstate = 0;   /* a track the adapter still writes is not waited for any more */
     }
 }
 
@@ -536,6 +589,8 @@ int dsk_write(aga_t *a, uint32_t reg, uint16_t v)
             /* drugi upis s postavljenim DMAEN: prijenos počinje */
             d->dma_active = 1;
             d->dma_write = (v & 0x4000) ? 1 : 0;
+            for (int i = 0; i < AGA_MAX_DRIVES; i++)          /* a write that was broken off is not handed on */
+                if (d->drv[i].live_wstate == 1) d->drv[i].live_wstate = 0;
             d->dma_left = v & 0x3FFF;
             d->synced = (a->adkcon & 0x0400) ? 0 : 1;        /* WORDSYNC: prvo čekaj DSKSYNC */
             d->dsklen_armed = 0;
@@ -556,6 +611,11 @@ static void dma_finished(aga_t *a, disk_drive_t *dr)
 {
     disk_t *d = a->dsk;
     d->dma_active = 0;
+    if (dr && dr->live && d->dma_write && dr->live_wstate == 1) {     /* a real disk: DSKBLK when it is written */
+        dr->live_wstate = 2;
+        dr->live_wgen++;
+        return;
+    }
     aga_intreq_set(a, INTF_DSKBLK);
     if (d->dma_write && dr && dr->mfm_valid) decode_track(dr);
 }
@@ -684,7 +744,7 @@ void dsk_create(aga_t *a)
 void dsk_destroy(aga_t *a)
 {
     if (!a->dsk) return;
-    for (int i = 0; i < AGA_MAX_DRIVES; i++) aga_disk_eject(a, i);
+    for (int i = 0; i < AGA_MAX_DRIVES; i++) { aga_disk_eject(a, i); free(a->dsk->drv[i].live_w); }
     free(a->dsk);
     a->dsk = NULL;
 }
