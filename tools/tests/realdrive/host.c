@@ -4,6 +4,9 @@
  *   host read  [file.adf  [first [last]]]   reads tracks, writes the good AmigaDOS sectors as an ADF
  *   host dump  [file.raw  [first [last]]]   reads tracks, writes each turn's bits as Pi4000 has them
  *   host watch [seconds]                    reads track 0 of each disk, says when a disk goes in or out
+ *   WRITE=1 host write file.adf [first [last]]   DrawBridge: writes the ADF's tracks as trackdisk does
+ *                                           (bm_db.c's '}'), reads each back and compares its sectors.
+ *                                           THE DISK IN THE DRIVE IS OVERWRITTEN.
  * DEV=/dev/ttyACM0: a Greaseweazle; DEV=/dev/ttyUSB0 (the default): a
  * DrawBridge. compare.py puts two dumps side by side. SPDX-License-Identifier: MIT */
 #define _DEFAULT_SOURCE
@@ -22,7 +25,15 @@ static int fd, is_gw;
 static struct db D; static struct gw W;
 static uint32_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000); }
 static uint32_t t_start;
-static void x_send(void *c, const uint8_t *b, unsigned n) { (void)c; if (write(fd, b, n) != (ssize_t)n) perror("write"); }
+static void x_send(void *c, const uint8_t *b, unsigned n)
+{
+    (void)c;
+    while (n) {                              /* the port may take less at once (CTS) */
+        ssize_t k = write(fd, b, n);
+        if (k < 0) { struct pollfd p = { fd, POLLOUT, 0 }; poll(&p, 1, 10); continue; }
+        b += k; n -= (unsigned)k;
+    }
+}
 static void x_reset(void *c) { (void)c; int f = TIOCM_DTR; ioctl(fd, TIOCMBIC, &f); usleep(10000); ioctl(fd, TIOCMBIS, &f); }
 static int first = 0, last = 159, cur = -1, motor_wanted;
 static uint8_t store[168][GW_STRIDE]; static unsigned got_bits[168]; static int got_good[168], done[168], inserted;
@@ -32,6 +43,40 @@ static uint8_t *x_room(void *c, int t) { (void)c; return t >= 0 && t < 168 && !d
 static void x_track(void *c, int t, unsigned n, int good) { (void)c; got_bits[t] = n; got_good[t] = good; done[t] = 1; }
 static void x_log(const char *w, int a, int b, int d) { printf("[%6u] [%s] %s: %d %d %d\n", now_ms() - t_start, is_gw ? "GW" : "DB", w, a, b, d); fflush(stdout); }
 static int state(void) { return is_gw ? W.state : D.state; }
+/* ---- writing: a track as trackdisk writes it - the gap first (0xAA), then the 11 sectors, a little more than a turn ---- */
+static uint16_t wtrk[7000]; static unsigned wtrk_n; static int wpend = -1, wresult = -1, wprot_seen = -1; static unsigned wgen_;
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static void mfm_track(const uint8_t *adf, int t)
+{
+    static uint32_t L[3500]; unsigned nl = 0;
+    for (int i = 0; i < 415; i++) L[nl++] = 0;               /* the gap: 830 words of 0xAAAA */
+    for (int s = 0; s < 11; s++) {
+        uint32_t *q = L + nl; const uint8_t *d = adf + (t * 11 + s) * 512;
+        uint32_t info = 0xff000000u | (uint32_t)t << 16 | (uint32_t)s << 8 | (uint32_t)(11 - s);
+        q[0] = 0; q[1] = 0x44014401;
+        q[2] = info >> 1 & 0x55555555u; q[3] = info & 0x55555555u;
+        for (int i = 0; i < 8; i++) q[4 + i] = 0;
+        uint32_t h = 0; for (int i = 2; i < 12; i++) h ^= q[i]; h &= 0x55555555u;
+        q[12] = h >> 1 & 0x55555555u; q[13] = h & 0x55555555u;
+        for (int i = 0; i < 128; i++) { uint32_t v = be32(d + 4 * i); q[16 + i] = v >> 1 & 0x55555555u; q[16 + 128 + i] = v & 0x55555555u; }
+        uint32_t c = 0; for (int i = 16; i < 272; i++) c ^= q[i]; c &= 0x55555555u;
+        q[14] = c >> 1 & 0x55555555u; q[15] = c & 0x55555555u;
+        nl += 272;
+    }
+    int prev = 0;                                             /* the clock bits */
+    for (unsigned i = 0; i < nl; i++) {
+        uint32_t d = L[i] & 0x55555555u, clk = ~((d << 1) | (d >> 1)) & 0xAAAAAAAAu;
+        if (prev) clk &= ~0x80000000u;
+        L[i] = d | clk; prev = (int)(d & 1);
+    }
+    for (int s = 0; s < 11; s++) L[415 + s * 272 + 1] = 0x44894489u;
+    for (unsigned i = 0; i < nl; i++) { wtrk[2 * i] = (uint16_t)(L[i] >> 16); wtrk[2 * i + 1] = (uint16_t)L[i]; }
+    wtrk_n = 2 * nl;
+}
+static int x_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *g) { (void)c; if (wpend < 0) return -1; *w = wtrk; *n = wtrk_n; *g = wgen_; return wpend; }
+static void x_wdone(void *c, unsigned g, int ok) { (void)c; if (g != wgen_ || wpend < 0) return; wresult = ok; done[wpend] = 0; wpend = -1; }
+static void x_wprot(void *c, int wp) { (void)c; if (wp != wprot_seen) printf("[%6u] the disk is %s\n", now_ms() - t_start, wp ? "WRITE PROTECTED" : "writable"); wprot_seen = wp; }
+static unsigned x_tx_room(void *c) { (void)c; int q = 0; ioctl(fd, TIOCOUTQ, &q); return q < 2048 ? (unsigned)(2048 - q) : 0u; }
 /* sectors out of a turn, for the ADF */
 static int at_(const uint8_t *b, unsigned i) { return b[i >> 3] >> (7u - (i & 7u)) & 1; }
 static uint32_t rd32(const uint8_t *b, unsigned n, unsigned i) { uint32_t v = 0; for (int k = 0; k < 32; k++) { v = v << 1 | (uint32_t)at_(b, i % n); i++; } return v; }
@@ -67,8 +112,16 @@ int main(int argc, char **argv)
 {
     const char *dev = getenv("DEV") ? getenv("DEV") : "/dev/ttyUSB0", *out = 0;
     is_gw = strstr(dev, "ACM") != 0;
-    int watch = argc > 1 && !strcmp(argv[1], "watch"), dump = argc > 1 && !strcmp(argv[1], "dump");
-    if (argc < 2 || (!watch && !dump && strcmp(argv[1], "read"))) { fprintf(stderr, "%s read [file.adf [first [last]]] | dump [file.raw [first [last]]] | watch [seconds]\n", argv[0]); return 2; }
+    int watch = argc > 1 && !strcmp(argv[1], "watch"), dump = argc > 1 && !strcmp(argv[1], "dump"), wr = argc > 1 && !strcmp(argv[1], "write");
+    if (argc < 2 || (!watch && !dump && !wr && strcmp(argv[1], "read"))) { fprintf(stderr, "%s read [file.adf [first [last]]] | dump [file.raw [first [last]]] | watch [seconds] | write file.adf [first [last]]\n", argv[0]); return 2; }
+    static uint8_t src[901120];
+    if (wr) {
+        if (is_gw) { fprintf(stderr, "write: DrawBridge only so far\n"); return 2; }
+        if (!getenv("WRITE") || strcmp(getenv("WRITE"), "1")) { fprintf(stderr, "write overwrites the disk in the drive: run it with WRITE=1\n"); return 2; }
+        FILE *in = argc > 2 ? fopen(argv[2], "rb") : 0;
+        if (!in || fread(src, 1, sizeof src, in) != sizeof src) { fprintf(stderr, "write: an 880 KB ADF is needed\n"); return 2; }
+        fclose(in);
+    }
     out = !watch && argc > 2 ? argv[2] : dump ? "out.raw" : "out.adf";
     if (!watch && argc > 3) first = atoi(argv[3]);
     if (!watch && argc > 4) last = atoi(argv[4]);
@@ -76,10 +129,12 @@ int main(int argc, char **argv)
     fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) { perror(dev); return 1; }
     struct termios t; tcgetattr(fd, &t); cfmakeraw(&t); cfsetispeed(&t, B2000000); cfsetospeed(&t, B2000000);
-    t.c_cflag |= CLOCAL | CREAD; t.c_cflag &= ~CRTSCTS; tcsetattr(fd, TCSANOW, &t);
+    t.c_cflag |= CLOCAL | CREAD; if (wr) t.c_cflag |= CRTSCTS; else t.c_cflag &= ~CRTSCTS; tcsetattr(fd, TCSANOW, &t);   /* writing: CTS, as on the Pi */
     int f = TIOCM_DTR | TIOCM_RTS; ioctl(fd, TIOCMBIS, &f);
     static uint8_t bits[2 * GW_RAW];
     struct gw_io io = { 0, x_send, x_want, x_media, x_room, x_track, x_log, is_gw ? 0 : x_reset };
+    if (wr) { io.wwant = x_wwant; io.wdone = x_wdone; io.wprot = x_wprot; io.tx_room = x_tx_room; }
+    int wbad = 0; uint32_t wt0 = 0;
     t_start = now_ms();
     if (is_gw) gw_init(&W, &io, bits); else db_init(&D, &io, bits);
     static uint8_t img[901120]; int total = 0, tracks = 0, last_state = -1;
@@ -97,6 +152,26 @@ int main(int argc, char **argv)
             else if (motor_wanted && done[0]) { motor_wanted = 0; printf("[%6u] track 0 read: %u bits, %d/11 AmigaDOS sectors\n", now_ms() - t_start, got_bits[0], got_bits[0] >= 9000 ? decode(store[0], got_bits[0], 0, img) : 0); fflush(stdout); }
             continue;
         }
+        if (wr) {                            /* write a track, then read it back */
+            if (state() == GW_DISK && cur < 0) {
+                if (wprot_seen == 1) { puts("the disk is write protected: nothing written"); break; }
+                cur = first; t0 = now_ms(); deadline = now_ms() + 1800000;
+                mfm_track(src, cur); wgen_++; wpend = cur; wresult = -1; wt0 = now_ms(); motor_wanted = 1; memset(done, 0xff, sizeof done);
+            }
+            if (cur >= 0 && wpend < 0 && wresult >= 0 && done[cur] == 1) {
+                unsigned nb = got_bits[cur]; static uint8_t back[5632];
+                int ok = nb >= 9000 ? decode(store[cur], nb, cur, back) : 0, same = ok == 11 && !memcmp(back, src + cur * 5632, 5632);
+                printf("[%6u] track %3d: written %s in %u ms (%u bytes for '}'), read back %2d/11 sectors, %s\n", now_ms() - t_start, cur,
+                       wresult ? "ok" : "FAILED", wt0 ? D.wlen ? (unsigned)(now_ms() - wt0) : 0 : 0, D.wlen, ok, same ? "same as the ADF" : "DIFFERENT");
+                fflush(stdout);
+                if (!wresult || !same) wbad++;
+                total += ok; tracks++;
+                if (++cur > last) break;
+                mfm_track(src, cur); wgen_++; wpend = cur; wresult = -1; wt0 = now_ms();
+            }
+            if (state() == GW_NO_DISK && cur >= 0) { puts("the disk went out"); break; }
+            continue;
+        }
         if (state() == GW_DISK && cur < 0) { cur = first; motor_wanted = 1; t0 = now_ms(); deadline = now_ms() + 900000; }
         if (cur >= 0 && done[cur]) {
             unsigned nb = got_bits[cur];
@@ -112,8 +187,9 @@ int main(int argc, char **argv)
     if (is_gw) printf("Greaseweazle firmware %d.%d, %u Hz, pin 34 %s; reads %u, again %u\n", W.major, W.minor, W.hz, W.nopin ? "no" : "yes", W.reads, W.retries);
     else printf("DrawBridge firmware %d.%d, pin 34 %d, flags 0x%02x; reads %u, again %u\n", D.major, D.minor, D.adv, D.flags, D.reads, D.retries);
     if (!watch) printf("%d tracks, %d AmigaDOS sectors good, %.0f ms a track\n", tracks, total, tracks ? (now_ms() - t0) / (double)tracks : 0.0);
+    if (wr) printf("written: %u tracks, %u failed by the firmware; %d tracks not as in the ADF\n", D.writes, D.wfails, wbad);
     if (raw) { fclose(raw); printf("wrote %s\n", out); }
-    else if (tracks) { FILE *o = fopen(out, "wb"); fwrite(img, 1, sizeof img, o); fclose(o); printf("wrote %s\n", out); }
+    else if (tracks && !wr) { FILE *o = fopen(out, "wb"); fwrite(img, 1, sizeof img, o); fclose(o); printf("wrote %s\n", out); }
     motor_wanted = 0;
     if (!is_gw) { static const uint8_t off[1] = { '-' }; x_send(0, off, 1); }
     else { static const uint8_t off[4] = { 6, 4, 0, 0 }; x_send(0, off, 4); }    /* Greaseweazle: motor of unit 0 off */
