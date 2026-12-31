@@ -1001,7 +1001,7 @@ static void gwu_service(void)
     bm_gw_state = gwu_state();
     if (now() >= gwu.stat_at) {
         uint32_t r = gwu.db ? gwu.dbs.reads : gwu.gw.reads, a = gwu.db ? gwu.dbs.retries : gwu.gw.retries,
-                 w = gwu.db ? gwu.dbs.writes : 0u, f = gwu.db ? gwu.dbs.wfails : 0u;
+                 w = gwu.db ? gwu.dbs.writes : gwu.gw.writes, f = gwu.db ? gwu.dbs.wfails : gwu.gw.wfails;
         gwu.stat_at = now() + 10u * hz();
         if (r + w != gwu.stat_ops) {
             gwu.stat_ops = r + w;
@@ -1077,9 +1077,9 @@ static int gwu_probe(struct dev *d, const uint8_t *c, uint32_t total, uint8_t cf
     gwu.db = db;
     struct gw_io io = { .send = gwu_send, .want = gwu_want, .media = gwu_media, .room = gwu_room, .track = gwu_track,
                         .log = db ? dbu_log : gwu_log, .reset = db ? dbu_reset : 0 };
-    if (db && gwu_writing()) {               /* writing: a DrawBridge so far */
+    if (gwu_writing()) {                     /* writing: a DrawBridge (with CTS, set above) or a Greaseweazle */
         io.wwant = gwu_wwant; io.wdone = gwu_wdone; io.wprot = gwu_wprot; io.tx_room = gwu_tx_room;
-        LOG("[GW] DrawBridge: writing on (CTS flow control)\n");
+        LOG("[GW] %s: writing on%s\n", db ? "DrawBridge" : "Greaseweazle", db ? " (CTS flow control)" : "");
     }
     if (db) db_init(&gwu.dbs, &io, gwu.bits); else gw_init(&gwu.gw, &io, gwu.bits);
     gwu.on = 1; bm_gw_state = GW_STARTING;

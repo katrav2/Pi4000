@@ -4,8 +4,8 @@
  *   host read  [file.adf  [first [last]]]   reads tracks, writes the good AmigaDOS sectors as an ADF
  *   host dump  [file.raw  [first [last]]]   reads tracks, writes each turn's bits as Pi4000 has them
  *   host watch [seconds]                    reads track 0 of each disk, says when a disk goes in or out
- *   WRITE=1 host write file.adf [first [last]]   DrawBridge: writes the ADF's tracks as trackdisk does
- *                                           (bm_db.c's '}'), reads each back and compares its sectors.
+ *   WRITE=1 host write file.adf [first [last]]   writes the ADF's tracks as trackdisk does (bm_db.c's '}',
+ *                                           bm_gw.c's CMD_WRITE_FLUX), reads each back and compares its sectors.
  *                                           THE DISK IN THE DRIVE IS OVERWRITTEN.
  * DEV=/dev/ttyACM0: a Greaseweazle; DEV=/dev/ttyUSB0 (the default): a
  * DrawBridge. compare.py puts two dumps side by side. SPDX-License-Identifier: MIT */
@@ -116,7 +116,6 @@ int main(int argc, char **argv)
     if (argc < 2 || (!watch && !dump && !wr && strcmp(argv[1], "read"))) { fprintf(stderr, "%s read [file.adf [first [last]]] | dump [file.raw [first [last]]] | watch [seconds] | write file.adf [first [last]]\n", argv[0]); return 2; }
     static uint8_t src[901120];
     if (wr) {
-        if (is_gw) { fprintf(stderr, "write: DrawBridge only so far\n"); return 2; }
         if (!getenv("WRITE") || strcmp(getenv("WRITE"), "1")) { fprintf(stderr, "write overwrites the disk in the drive: run it with WRITE=1\n"); return 2; }
         FILE *in = argc > 2 ? fopen(argv[2], "rb") : 0;
         if (!in || fread(src, 1, sizeof src, in) != sizeof src) { fprintf(stderr, "write: an 880 KB ADF is needed\n"); return 2; }
@@ -129,7 +128,7 @@ int main(int argc, char **argv)
     fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) { perror(dev); return 1; }
     struct termios t; tcgetattr(fd, &t); cfmakeraw(&t); cfsetispeed(&t, B2000000); cfsetospeed(&t, B2000000);
-    t.c_cflag |= CLOCAL | CREAD; if (wr) t.c_cflag |= CRTSCTS; else t.c_cflag &= ~CRTSCTS; tcsetattr(fd, TCSANOW, &t);   /* writing: CTS, as on the Pi */
+    t.c_cflag |= CLOCAL | CREAD; if (wr && !is_gw) t.c_cflag |= CRTSCTS; else t.c_cflag &= ~CRTSCTS; tcsetattr(fd, TCSANOW, &t);   /* a DrawBridge writing: CTS, as on the Pi */
     int f = TIOCM_DTR | TIOCM_RTS; ioctl(fd, TIOCMBIS, &f);
     static uint8_t bits[2 * GW_RAW];
     struct gw_io io = { 0, x_send, x_want, x_media, x_room, x_track, x_log, is_gw ? 0 : x_reset };
@@ -161,8 +160,8 @@ int main(int argc, char **argv)
             if (cur >= 0 && wpend < 0 && wresult >= 0 && done[cur] == 1) {
                 unsigned nb = got_bits[cur]; static uint8_t back[5632];
                 int ok = nb >= 9000 ? decode(store[cur], nb, cur, back) : 0, same = ok == 11 && !memcmp(back, src + cur * 5632, 5632);
-                printf("[%6u] track %3d: written %s in %u ms (%u bytes for '}'), read back %2d/11 sectors, %s\n", now_ms() - t_start, cur,
-                       wresult ? "ok" : "FAILED", wt0 ? D.wlen ? (unsigned)(now_ms() - wt0) : 0 : 0, D.wlen, ok, same ? "same as the ADF" : "DIFFERENT");
+                printf("[%6u] track %3d: written %s, %u ms with the read back, %2d/11 sectors, %s\n", now_ms() - t_start, cur,
+                       wresult ? "ok" : "FAILED", (unsigned)(now_ms() - wt0), ok, same ? "same as the ADF" : "DIFFERENT");
                 fflush(stdout);
                 if (!wresult || !same) wbad++;
                 total += ok; tracks++;
@@ -187,7 +186,7 @@ int main(int argc, char **argv)
     if (is_gw) printf("Greaseweazle firmware %d.%d, %u Hz, pin 34 %s; reads %u, again %u\n", W.major, W.minor, W.hz, W.nopin ? "no" : "yes", W.reads, W.retries);
     else printf("DrawBridge firmware %d.%d, pin 34 %d, flags 0x%02x; reads %u, again %u\n", D.major, D.minor, D.adv, D.flags, D.reads, D.retries);
     if (!watch) printf("%d tracks, %d AmigaDOS sectors good, %.0f ms a track\n", tracks, total, tracks ? (now_ms() - t0) / (double)tracks : 0.0);
-    if (wr) printf("written: %u tracks, %u failed by the firmware; %d tracks not as in the ADF\n", D.writes, D.wfails, wbad);
+    if (wr) printf("written: %u tracks, %u failed by the firmware; %d tracks not as in the ADF\n", is_gw ? W.writes : D.writes, is_gw ? W.wfails : D.wfails, wbad);
     if (raw) { fclose(raw); printf("wrote %s\n", out); }
     else if (tracks && !wr) { FILE *o = fopen(out, "wb"); fwrite(img, 1, sizeof img, o); fclose(o); printf("wrote %s\n", out); }
     motor_wanted = 0;

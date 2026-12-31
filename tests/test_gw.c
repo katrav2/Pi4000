@@ -1,7 +1,9 @@
 /* Pi4000: a real floppy drive on a Greaseweazle (machine/arm/bm_gw.c) and the
  * way its tracks take through disk.c - against a drive made up here: the disk
  * turns at its own speed, pulses are off by up to 0.25 us, tracks begin and
- * end anywhere, so that sectors lie across the index. SPDX-License-Identifier: MIT */
+ * end anywhere, so that sectors lie across the index. Writing: the made-up
+ * firmware turns the flux times it is sent back into the bits on the disk;
+ * that track is then what the disk gives. SPDX-License-Identifier: MIT */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,12 +30,20 @@ static void io_log(const char *w, int a, int b, int d) { if (getenv("V")) printf
 static struct gw G;
 static uint8_t bits[2 * GW_RAW];
 static double lines;
+static unsigned tx_room = 4096, tx_left;     /* bytes the USB side takes in a ms */
+static unsigned io_txroom(void *c) { (void)c; return tx_left; }
+static void wsend(void *c, const uint8_t *b, unsigned n) { tx_left = tx_left > n ? tx_left - n : 0; drv_send(c, b, n); }
+static int io_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *gen) { (void)c; return aga_disk_live_wwant(&A, 0, w, n, gen); }
+static int wdone_n, wdone_ok;
+static void io_wdone(void *c, unsigned gen, int ok) { (void)c; wdone_n++; wdone_ok = ok; aga_disk_live_wdone(&A, 0, gen, ok); }
+static void io_wprot(void *c, int wp) { (void)c; aga_disk_live_wprot(&A, 0, wp); }
 static void run(uint32_t n)
 {
     for (uint32_t e = ms + n; (int32_t)(e - ms) > 0; ms++) {
         static uint32_t before; if (before && ms > before) lines += (ms - before) * 15.625;       /* time a command took passes for the Amiga too */
         before = ms;
         for (; lines >= 1; lines--) dsk_line_tick(&A);
+        tx_left = tx_room;
         for (int k = 0; k < 8; k++) {
             if (qp < qn) { unsigned c = qn - qp < 64 ? qn - qp : 64; uint8_t p[64]; memcpy(p, q + qp, c); qp += c; gw_rx(&G, p, c, ms); }
             gw_run(&G, ms);
@@ -76,6 +86,27 @@ static int good_sectors(const uint8_t *want, int t, uint32_t at_, int words)   /
     return __builtin_popcount(ok);
 }
 static uint16_t cw(uint32_t a) { return chip_rd16(&A, a); }
+/* the Amiga writes track t of adf as trackdisk lays it out: the gap first, then the
+   11 sectors up to the very end of the words. *early: DSKBLK before the adapter was done */
+static int wdma(uint8_t *adf, int t, int *early)
+{
+    uint8_t *was = disk_in; unsigned keep = wr_n[t];
+    disk_in = adf; wr_n[t] = 0; make_track(t); wr_n[t] = keep; disk_in = was;
+    unsigned sec = 11u * 8704u, gap = 830u * 16u, words = (gap + sec) / 16u;
+    for (unsigned i = 0; i < gap / 8u; i++) chip[0x40000 + i] = 0xAA;
+    for (unsigned i = 0; i < sec / 8u; i++) chip[0x40000 + gap / 8u + i] = tb[i];
+    seek(t); A.adkcon = 0; blk = 0;
+    int before = wdone_n;
+    dsk_write(&A, DSKPTH, 0x0004); dsk_write(&A, DSKPTL, 0x0000);
+    dsk_write(&A, DSKLEN, (uint16_t)(0xC000 | words)); dsk_write(&A, DSKLEN, (uint16_t)(0xC000 | words));
+    uint32_t t0 = ms; while (A.dsk->dma_active && ms - t0 < 3000) run(1);
+    *early = blk && wdone_n == before;
+    t0 = ms; while (!blk && ms - t0 < 8000) run(1);
+    dsk_write(&A, DSKLEN, 0);
+    return blk;
+}
+static int wprot_seen(void) { uint8_t b = 0xff; aga_disk_cia_pra(&A, &b); return !(b & 0x08); }
+static int track_ok(const uint8_t *adf, int t) { seek(t); return dma(12800, 1, 0x10000, 6000) && good_sectors(adf, t, 0x10000, 12800) == 11; }
 
 int main(void)
 {
@@ -176,6 +207,41 @@ int main(void)
     CHECK(media_n >= 2 && G.state == GW_DISK);
     seek(33); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, 33, 0x10000, 12800) == 11);
     nopin34 = 0;
+    {   /* ---- writing, with pin 34 and without (F1) ---- */
+        static uint8_t adfC[901120]; for (unsigned i = 0; i < sizeof adfC; i++) adfC[i] = (uint8_t)(i * 7 + (i >> 9));
+        struct gw_io wio = io; wio.send = wsend; wio.wwant = io_wwant; wio.wdone = io_wdone; wio.wprot = io_wprot; wio.tx_room = io_txroom;
+        int early;
+        aga_disk_live_writable(&A, 0, 1);
+        for (int np = 0; np < 2; np++) {
+            nopin34 = np; jitter = .25; speed = 1.0;
+            prbw(0xff); disk_in = 0; chng = 1; d_wp = 0; gw_init(&G, &wio, bits); io_media(0, 0); run(5000);
+            disk_in = adfA; run(5000); CHECK(G.state == GW_DISK); prbw(0xff); prbw(0x77);
+            CHECK(!wprot_seen());                                         /* writable: pin 28 says so */
+            int wt[] = { 0, 1, 50, 79, 80, 121, 159 };
+            for (unsigned k = 0; k < sizeof wt / sizeof *wt; k++) {
+                int t = wt[k], before = w_count;
+                CHECK(wdma(adfC, t, &early) && !early && w_count == before + 1 && wdone_ok);
+                CHECK(track_ok(adfC, t));                                 /* read back: what was written */
+            }
+            CHECK(track_ok(adfA, 2));
+            printf("  %s: %d tracks written (up to %u bytes of flux), read back good\n", np ? "without pin 34" : "with pin 34", w_count, w_max);
+            /* the USB side too slow: the firmware ran dry; the Amiga goes on, the track is read again */
+            w_status = 5; { unsigned before = G.wfails; CHECK(wdma(adfB, 60, &early) && !early && !wdone_ok && G.wfails == before + 1); } w_status = 0;
+            CHECK(track_ok(adfA, 60));
+            tx_room = 300; CHECK(wdma(adfC, 61, &early) && !early && wdone_ok && track_ok(adfC, 61)); tx_room = 4096;
+            /* a protected disk: the Amiga sees it, nothing is written */
+            prbw(0xff); disk_in = 0; chng = 1; run(6000); d_wp = 1; disk_in = adfB; run(6000); prbw(0xff); prbw(0x77);
+            CHECK(G.state == GW_DISK && wprot_seen());
+            { int before = w_count; CHECK(wdma(adfC, 70, &early) && early && w_count == before); CHECK(track_ok(adfB, 70)); }
+            /* the tab closed behind its back: pin 28 before the write says so */
+            prbw(0xff); disk_in = 0; chng = 1; run(6000); d_wp = 0; disk_in = adfB; run(6000); prbw(0xff); prbw(0x77); CHECK(!wprot_seen());
+            d_wp = 1; { int before = w_count; CHECK(wdma(adfC, 71, &early) && !early && !wdone_ok && w_count == before); }
+            CHECK(wprot_seen() && track_ok(adfB, 71));
+            d_wp = 0;
+            memset(wr_n, 0, sizeof wr_n);
+        }
+        nopin34 = 0;
+    }
     puts("real floppy drive: ok");
     return 0;
 }

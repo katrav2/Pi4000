@@ -56,6 +56,12 @@ struct gw {
     uint8_t *bits;                           /* 2 * GW_RAW: this turn, and the best so far */
     unsigned best_bits; int best;
     uint32_t reads, retries;
+    /* a track the Amiga wrote, sent as flux times while it is coded (two bytes a pulse: no room for all of it) */
+    int wtrack, wok, wstat, wend, wpc, wpl;   /* wpl: pin 28 as last read, 0: protected */
+    unsigned wgen, wn, wbit, wtot;
+    const uint16_t *ww;
+    uint32_t wacc; int32_t wsp; uint8_t wfill0;
+    uint32_t writes, wfails;
 };
 #define GW_RAW 20480u                        /* a turn and what comes after it */
 

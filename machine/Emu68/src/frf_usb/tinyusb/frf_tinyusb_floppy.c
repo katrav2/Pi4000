@@ -158,7 +158,7 @@ static void fdb_start(uint32_t ms)           /* the menu has a real drive: off i
 {
     struct gw_io io = { .send = fdb_send, .want = fdb_want, .media = fdb_media, .room = fdb_room, .track = fdb_track,
                         .log = fdb.db ? db_log_ : gw_log_, .reset = fdb.db ? db_reset_ : 0 };
-    if (fdb.db && fdb_writing()) {           /* writing: a DrawBridge so far */
+    if (fdb_writing()) {                     /* writing: a DrawBridge (with CTS, set above) or a Greaseweazle */
         io.wwant = fdb_wwant; io.wdone = fdb_wdone; io.wprot = fdb_wprot; io.tx_room = fdb_tx_room;
     }
     fdb_setup();
@@ -166,7 +166,7 @@ static void fdb_start(uint32_t ms)           /* the menu has a real drive: off i
     fdb.on = 1; fdb.ready = 0; fdb.found = 0; bm_gw_state = GW_STARTING;
     fdb.rx = fdb.tx = fdb.tx_lost = fdb.rx_max = fdb.rx_logged = fdb.tx_logged = 0;
     fdb.last_stat = ms;
-    LOG("[FDB] %s started%s\n", fdb.db ? "DrawBridge" : "Greaseweazle", fdb.db && fdb_writing() ? ", writing on (CTS)" : "");
+    LOG("[FDB] %s started%s\n", fdb.db ? "DrawBridge" : "Greaseweazle", !fdb_writing() ? "" : fdb.db ? ", writing on (CTS)" : ", writing on");
 }
 
 static int is_db(uint16_t vid, uint16_t pid) { return vid == 0x0403 && (pid == 0x6001 || pid == 0x6015); }  /* FT232R, FT231X: a DrawBridge, or another FTDI cable */
@@ -234,7 +234,7 @@ void frf_tinyusb_floppy_task(void)
             fdb_state(), (unsigned)fdb.rx, (unsigned)fdb.rx_max, (unsigned)CFG_TUH_CDC_RX_BUFSIZE,
             (unsigned)fdb.tx, (unsigned)fdb.tx_lost, (unsigned)ctl.failed,
             (unsigned)(fdb.db ? fdb.dbs.reads : fdb.gw.reads), (unsigned)(fdb.db ? fdb.dbs.retries : fdb.gw.retries),
-            (unsigned)(fdb.db ? fdb.dbs.writes : 0u), (unsigned)(fdb.db ? fdb.dbs.wfails : 0u));
+            (unsigned)(fdb.db ? fdb.dbs.writes : fdb.gw.writes), (unsigned)(fdb.db ? fdb.dbs.wfails : fdb.gw.wfails));
         fdb.rx_max = 0;
     }
 }

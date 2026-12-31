@@ -11,14 +11,18 @@ static unsigned seeks, flux_reads;
 static void put(int b) { q[qn++] = (uint8_t)b; }
 static double angle(void) { return ms * 1000.0 * speed; }        /* us of a 200 ms turn */
 
-static uint8_t tb[14000]; static unsigned tn;
+static uint8_t tb[16000]; static unsigned tn;
 static void tbit(int v) { if (v) tb[tn >> 3] |= 0x80 >> (tn & 7); tn++; }
 static int lastb;
 static void tlong(uint32_t v) { for (int i = 30; i >= 0; i -= 2) { int b = v >> i & 1; tbit(!b && !lastb); tbit(b); lastb = b; } }
 static uint32_t be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+/* what CMD_WRITE_FLUX put on the disk: the bits of a track, as the pulses fell */
+static uint8_t wr_bits[168][16000]; static unsigned wr_n[168];
+static int d_wp, w_status, w_count, w_on, w_t, w_two; static unsigned w_bit, w_bytes, w_max;
 static void make_track(int t)                /* as trackdisk writes it, begun anywhere */
 {
     memset(tb, 0, sizeof tb); tn = 0; lastb = 0;
+    if (wr_n[t]) { memcpy(tb, wr_bits[t], sizeof tb); tn = wr_n[t]; return; }
     if (t == plain_track) { for (int i = 0; i < 6300; i++) for (int k = 15; k >= 0; k--) tbit((i % 900 == 5 ? 0x4124 : 0x5245) >> k & 1); return; }
     const uint8_t *s = disk_in + t * 5632;
     for (int n = 0; n < 11; n++, s += 512) {
@@ -71,10 +75,38 @@ static void read_flux(unsigned nidx, uint32_t linger)
     put(0);
 }
 static int status_;
+static void w_put(int v) { if (w_bit < sizeof wr_bits[0] * 8u) { if (v) wr_bits[w_t][w_bit >> 3] |= (uint8_t)(0x80 >> (w_bit & 7)); w_bit++; } }
+static void w_pulse(uint32_t ticks)          /* ticks since the last pulse: cells of 2 us, the last of them a 1 */
+{
+    int cells = (int)((ticks + 72) / 144); if (cells < 1) cells = 1;
+    for (int k = 1; k < cells; k++) w_put(0);
+    w_put(1);
+}
 static void drv_send(void *cx, const uint8_t *b, unsigned n)
 {
     (void)cx;
     if (silent) return;
+    if (w_on) {                              /* the flux of a write, up to its 0 */
+        for (unsigned i = 0; i < n; i++) {
+            uint8_t c = b[i]; w_bytes++;
+            if (w_two) { w_pulse(250u + (w_two - 250u) * 255u + c - 1u); w_two = 0; continue; }
+            if (c == 0) {
+                w_on = 0; w_count++; if (w_bytes > w_max) w_max = w_bytes;
+                ms += 200;                   /* a turn of the disk */
+                if (!w_status) {             /* longer than a turn: its end lies over its start, the last turn stays */
+                    unsigned turn = 100000u, from = w_bit > turn ? w_bit - turn : 0;
+                    static uint8_t keep[sizeof wr_bits[0]]; memset(keep, 0, sizeof keep);
+                    for (unsigned k = 0; k < w_bit - from; k++) if (wr_bits[w_t][(from + k) >> 3] >> (7 - ((from + k) & 7)) & 1) keep[k >> 3] |= (uint8_t)(0x80 >> (k & 7));
+                    memcpy(wr_bits[w_t], keep, sizeof keep); wr_n[w_t] = w_bit - from;
+                }
+                status_ = w_status; put(w_status);
+                CHECK(i == n - 1);
+                return;
+            }
+            if (c < 250) w_pulse(c); else { CHECK(c < 255); w_two = c; }
+        }
+        return;
+    }
     CHECK(b[1] == n && n <= 12);
     int c = b[0], ack = 0; qn = qp = 0;
     int here = d_there && d_unit == 0;
@@ -92,7 +124,15 @@ static void drv_send(void *cx, const uint8_t *b, unsigned n)
     case 13: d_unit = -1; break;
     case 14: CHECK(b[2] == 1); break;
     case 16: d_motor = 0; d_unit = -1; break;
-    case 20: CHECK(b[2] == 34 && here); if (nopin34) { put(20); put(10); return; } put(20); put(0); put(disk_in && !chng); return;
+    case 20: CHECK(here && (b[2] == 34 || b[2] == 28));
+        if (b[2] == 28) { put(20); put(0); put(!(disk_in && d_wp)); return; }    /* low: write protected */
+        if (nopin34) { put(20); put(10); return; } put(20); put(0); put(disk_in && !chng); return;
+    case 8: CHECK(n == 4 && b[2] == 0 && b[3] == 0 && d_motor && here);       /* not from the index, not to it */
+        if (disk_in && d_wp) { put(8); put(6); return; }
+        put(8); put(0);
+        w_on = 1; w_t = d_cyl * 2 + d_head; w_bit = 0; w_bytes = 0; w_two = 0;
+        if (!w_status) memset(wr_bits[w_t], 0, sizeof wr_bits[0]);
+        return;
     default: ack = 1;
     }
     put(c); put(ack);

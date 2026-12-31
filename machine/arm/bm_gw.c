@@ -1,11 +1,15 @@
 /* bm_gw.c - Pi4000: a real floppy drive on a Greaseweazle. See bm_gw.h.
+ * Writing: CMD_WRITE_FLUX (8), not from the index, then the flux times as in a
+ * read (1..249 ticks: one byte; up to 1524: two, 250 + (n-250)/255 and
+ * 1 + (n-250)%255), a 0 at the end, and the firmware's status byte; then
+ * CMD_GET_FLUX_STATUS. Pin 28 is the disk's write-protect tab (low: protected).
  * SPDX-License-Identifier: MIT */
 #include "bm_gw.h"
 #include <string.h>
 
-enum { C_INFO = 0, C_SEEK = 2, C_HEAD = 3, C_MOTOR = 6, C_READ = 7, C_STATUS = 9, C_SELECT = 12, C_DESELECT = 13,
+enum { C_INFO = 0, C_SEEK = 2, C_HEAD = 3, C_MOTOR = 6, C_READ = 7, C_WRITE = 8, C_STATUS = 9, C_SELECT = 12, C_DESELECT = 13,
        C_BUS = 14, C_RESET = 16, C_PIN = 20, C_NOCLICK = 22 };
-enum { A_OK = 0, A_NOINDEX = 2, A_NOTRK0 = 3, A_BADPIN = 10, A_NONE = 255 };
+enum { A_OK = 0, A_NOINDEX = 2, A_NOTRK0 = 3, A_WRPROT = 6, A_BADPIN = 10, A_NONE = 255 };
 
 /* ---- flux to bits ------------------------------------------------------ */
 static void bit(struct gw *g, int v)
@@ -146,6 +150,50 @@ static unsigned marks(const uint8_t *b, unsigned n, int track, uint32_t *sum)
     }
     return have;
 }
+/* ---- a track to write, as flux times ---------------------------------------
+   Each 1 of the MFM bits is a pulse; the time to it is the cells since the
+   one before (2 us each). Precompensation from cylinder 40 on: a pulse with a
+   neighbour two cells away on one side only would be pushed away from it on
+   the disk, so it is written that much nearer to it (125 ns, as the DrawBridge
+   firmware does). 8 bytes of gap (0xAA) follow the Amiga's words, as for the
+   DrawBridge, so that trackdisk's last sector is written whole. */
+#define GW_FILL 64u                          /* bits */
+static int wb(const struct gw *g, unsigned k)
+{
+    if (k < 16u * g->wn) return g->ww[k >> 4] >> (15u - (k & 15u)) & 1;
+    if (k < g->wtot) { unsigned j = (k - 16u * g->wn) >> 3; return ((j ? 0xAAu : g->wfill0) >> (7u - (k & 7u))) & 1; }
+    return 0;
+}
+static void gw_wstart(struct gw *g, int precomp)
+{
+    g->wbit = 0; g->wacc = 0; g->wsp = 0; g->wend = 0;
+    g->wtot = 16u * g->wn + GW_FILL;
+    g->wfill0 = g->wn && (g->ww[g->wn - 1] & 1) ? 0x2A : 0xAA;                  /* no 11 at the seam */
+    g->wpc = precomp ? (int)((uint64_t)g->hz * 125u / 1000000000u) : 0;
+}
+/* the next bytes of the stream, up to room (at least 2); the 0 at its end too */
+static unsigned gw_wflux(struct gw *g, uint8_t *out, unsigned room)
+{
+    unsigned o = 0, cell = (unsigned)g->cell / 16u;                          /* g->cell is in 1/16 ticks */
+    while (o + 2u <= room && g->wbit < g->wtot) {
+        unsigned k = g->wbit++;
+        g->wacc += cell;
+        if (!wb(g, k)) continue;
+        int32_t sh = 0;
+        if (g->wpc) {
+            int left = k >= 2 && wb(g, k - 2), right = wb(g, k + 2);
+            sh = left && !right ? -g->wpc : right && !left ? g->wpc : 0;
+        }
+        int32_t t = (int32_t)g->wacc + sh - g->wsp;
+        g->wsp = sh; g->wacc = 0;
+        if (t < (int32_t)cell) t = (int32_t)cell;
+        if (t > 1524) t = 1524;
+        if (t < 250) out[o++] = (uint8_t)t;
+        else { out[o++] = (uint8_t)(250 + (t - 250) / 255); out[o++] = (uint8_t)(1 + (t - 250) % 255); }
+    }
+    if (g->wbit >= g->wtot && o < room && !g->wend) { out[o++] = 0; g->wend = 1; }
+    return o;
+}
 /* ---- commands ------------------------------------------------------------ */
 static void say(struct gw *g, const char *t, int a, int b, int d) { if (g->io.log) g->io.log(t, a, b, d); }
 static void command(struct gw *g, uint32_t ms, const uint8_t *p, unsigned n, unsigned extra)
@@ -161,6 +209,7 @@ void gw_rx(struct gw *g, const uint8_t *b, unsigned n, uint32_t ms)
 {
     while (n) {
         if (g->stream) { g->sent = ms; flux(g, *b++); n--; continue; }
+        if (g->wstat) { g->got[0] = *b++; n--; g->wstat = 0; g->busy = 0; continue; }     /* a write's status byte */
         if (!g->busy) return;                                 /* nobody asked */
         g->got[g->have++] = *b++; n--;
         if (g->have == 2) {
@@ -191,13 +240,14 @@ static void restart(struct gw *g)            /* the Amiga keeps its disk, and wa
 {
     if (g->state == GW_DISK) g->had = 1;
     g->state = GW_STARTING;
-    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0; g->probe = 0; g->mark = 0;
+    g->line = 0; g->busy = g->stream = g->dead = 0; g->nop = 0; g->probe = 0; g->mark = 0; g->wstat = 0;
 }
 void gw_init(struct gw *g, const struct gw_io *io, uint8_t *bits)
 {
     memset(g, 0, sizeof *g);
     g->io = *io; g->bits = bits;
     g->state = GW_STARTING;
+    g->wtrack = -1;
 }
 
 void gw_run(struct gw *g, uint32_t ms)
@@ -264,6 +314,7 @@ void gw_run(struct gw *g, uint32_t ms)
                 if (g->ack == A_OK) WAIT(!g->stream);
                 ASK(0, C_STATUS);
                 g->present = g->ack == A_OK && g->nidx >= 1;
+                if (g->present && g->io.wprot) { ASK(1, C_PIN, 28); g->wpl = g->ack == A_OK ? g->got[2] : 0; }
                 if (g->present && g->state == GW_DISK && g->mark_track == g->cyl * 2 + g->head && g->mark) {
                     uint32_t sum[11]; unsigned both = marks(g->bits, g->nbits, g->mark_track, sum) & g->mark, same = 0, n = 0;
                     for (unsigned k = 0; k < 11; k++) if (both >> k & 1) { n++; same += sum[k] == g->marksum[k]; }
@@ -279,6 +330,7 @@ void gw_run(struct gw *g, uint32_t ms)
                     g->state = GW_DISK; g->idle = ms;
                     say(g, "disk in", 0, 0, 0);
                     g->io.media(g->io.c, 1);
+                    if (g->io.wprot) g->io.wprot(g->io.c, !g->wpl);
                 } else if (g->state == GW_DISK && !g->present) gone(g);
                 SLEEP(g->state == GW_NO_DISK ? 2000 : 2);
                 continue;
@@ -299,6 +351,7 @@ void gw_run(struct gw *g, uint32_t ms)
                     g->state = GW_DISK; g->idle = g->seen = ms;
                     say(g, "disk in", 0, 0, 0);
                     g->io.media(g->io.c, 1);
+                    if (g->io.wprot) { ASK(1, C_PIN, 28); g->io.wprot(g->io.c, g->ack != A_OK || !g->got[2]); }
                     break;
                 }
                 if (g->ack != A_OK) { say(g, "pin 34 (disk change) cannot be read", g->ack, 0, 0); }
@@ -306,6 +359,59 @@ void gw_run(struct gw *g, uint32_t ms)
                 SLEEP(1000);
             }
             if (g->probe) continue;
+            /* ---- a track the Amiga wrote goes first: it waits for its DSKBLK ---- */
+            g->wtrack = -1;
+            if (g->io.wwant) {
+                const uint16_t *w; unsigned n;
+                g->wtrack = g->io.wwant(g->io.c, &w, &n, &g->wgen);
+                if (g->wtrack >= 0) { g->ww = w; g->wn = n; g->wok = 0; g->idle = ms; g->other = -1; }
+            }
+            if (g->wtrack >= 0) {
+                ASK(0, C_SELECT, (uint8_t)g->unit);
+                if (!g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 1); g->motor = 1; }
+                if (g->cyl != g->wtrack >> 1) {
+                    ASK(0, C_SEEK, (uint8_t)(g->wtrack >> 1));
+                    if (g->ack != A_OK) { say(g, "write: seek refused (cylinder, answer)", g->wtrack >> 1, g->ack, 0); ASK(0, C_SEEK, 0); g->cyl = 0; goto written; }
+                    g->cyl = g->wtrack >> 1;
+                }
+                ASK(0, C_HEAD, (uint8_t)(g->wtrack & 1));
+                g->head = g->wtrack & 1;
+                ASK(1, C_PIN, 28);
+                if (g->ack == A_OK && !g->got[2]) {
+                    say(g, "write: the disk is write protected (track)", g->wtrack, 0, 0);
+                    if (g->io.wprot) g->io.wprot(g->io.c, 1);
+                    goto written;
+                }
+                gw_wstart(g, g->wtrack >> 1 >= 40);
+                ASK(0, C_WRITE, 0, 0);                            /* not from the index, not to it: as the Amiga does */
+                if (g->ack != A_OK) {
+                    say(g, "write: refused (track, answer)", g->wtrack, g->ack, 0);
+                    if (g->ack == A_WRPROT && g->io.wprot) g->io.wprot(g->io.c, 1);
+                    goto written;
+                }
+                g->wstat = 1; g->busy = 1; g->sent = ms; g->got[0] = 255;     /* its status byte at the end */
+                while (!g->wend) {
+                    WAIT(!g->io.tx_room || g->io.tx_room(g->io.c) >= 2u || !g->busy);
+                    if (!g->busy) break;                                    /* it answered early: an error */
+                    {   uint8_t chunk[64];
+                        unsigned r = g->io.tx_room ? g->io.tx_room(g->io.c) : 64u, k;
+                        k = gw_wflux(g, chunk, r < 64u ? r : 64u);
+                        if (k) { g->io.send(g->io.c, chunk, k); g->sent = ms; } }
+                }
+                WAIT(!g->busy);
+                g->wok = g->got[0] == A_OK;
+                if (!g->wok) say(g, "write failed (track, status: 4 overflow, 5 underflow, 6 protected)", g->wtrack, g->got[0], 0);
+                if (g->got[0] == A_WRPROT && g->io.wprot) g->io.wprot(g->io.c, 1);
+                ASK(0, C_STATUS);
+                if (g->ack != A_OK) g->wok = 0;
+            written:
+                g->writes++;
+                if (!g->wok) g->wfails++;
+                g->mark = 0;                                          /* what it compares with to see a swap has changed */
+                g->io.wdone(g->io.c, g->wgen, g->wok);
+                g->wtrack = -1; g->idle = g->seen = ms;
+                continue;
+            }
             /* ---- a disk: what does the Amiga want? ---- */
             {
                 int m = 0, w = g->io.want(g->io.c, &m);
