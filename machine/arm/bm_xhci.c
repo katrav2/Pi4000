@@ -901,6 +901,7 @@ static struct {
     uint8_t *ibuf, *obuf;
     uint32_t mps, at, oat;
     volatile uint32_t oinfl;                 /* packets out on their way: 8 places of 64 bytes */
+    uint64_t stat_at; uint32_t stat_ops;     /* what went through, for log.txt: every 10 s while it works */
     uint64_t retry;
     struct gw gw;
     int db;                                  /* 1: a DrawBridge */
@@ -998,6 +999,15 @@ static void gwu_service(void)
     }
     if (gwu.db) db_run(&gwu.dbs, gwu_ms()); else gw_run(&gwu.gw, gwu_ms());
     bm_gw_state = gwu_state();
+    if (now() >= gwu.stat_at) {
+        uint32_t r = gwu.db ? gwu.dbs.reads : gwu.gw.reads, a = gwu.db ? gwu.dbs.retries : gwu.gw.retries,
+                 w = gwu.db ? gwu.dbs.writes : 0u, f = gwu.db ? gwu.dbs.wfails : 0u;
+        gwu.stat_at = now() + 10u * hz();
+        if (r + w != gwu.stat_ops) {
+            gwu.stat_ops = r + w;
+            LOG("[GW] state %d: reads %u, retries %u, writes %u (%u failed)\n", gwu_state(), r, a, w, f);
+        }
+    }
 }
 static void gwu_gone(void)
 {
@@ -1063,7 +1073,7 @@ static int gwu_probe(struct dev *d, const uint8_t *c, uint32_t total, uint8_t cf
         }
     }
     gwu.d = *d; gwu.slot = d->slot; gwu.in_dci = din; gwu.out_dci = dout; gwu.mps = (uint32_t)mi;
-    gwu.in_bad = gwu.out_bad = 0; gwu.oat = 0; gwu.oinfl = 0;
+    gwu.in_bad = gwu.out_bad = 0; gwu.oat = 0; gwu.oinfl = 0; gwu.stat_at = 0; gwu.stat_ops = 0;
     gwu.db = db;
     struct gw_io io = { .send = gwu_send, .want = gwu_want, .media = gwu_media, .room = gwu_room, .track = gwu_track,
                         .log = db ? dbu_log : gwu_log, .reset = db ? dbu_reset : 0 };

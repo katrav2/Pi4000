@@ -2,11 +2,12 @@
 
 Pi4000 reads real Amiga floppy disks from a PC floppy drive on a USB adapter:
 a [Greaseweazle](https://github.com/keirf/greaseweazle/wiki) or a
-[DrawBridge](https://amiga.robsmithdev.co.uk) by Rob Smith. **Read only:**
-nothing is ever written to your disks, and the Amiga sees them as write
-protected.
+[DrawBridge](https://amiga.robsmithdev.co.uk) by Rob Smith. Out of the box it
+is **read only**: nothing is ever written to your disks, and the Amiga sees
+them as write protected. With a DrawBridge the Amiga can also **write** to
+them, once you switch it on ([Writing](#writing-drawbridge)).
 
-DrawBridge, the Greaseweazle F1 and the Pi 3 / Zero 2 W were added by katrav2.
+DrawBridge, the Greaseweazle F1, the Pi 3 / Zero 2 W and writing were added by katrav2.
 
 ## What you need
 
@@ -19,7 +20,8 @@ DrawBridge, the Greaseweazle F1 and the Pi 3 / Zero 2 W were added by katrav2.
     (`gw update` on the PC);
   - a **DrawBridge**: Arduino Nano or Pro Mini with an **FTDI** USB chip and
     DrawBridge firmware **1.8 or newer**. Boards with a CH340 chip and the
-    Arduino Uno do not work yet.
+    Arduino Uno do not work yet. For writing, its CTS line must be wired, as
+    the DrawBridge guide says (Rob Smith's tools test it).
 - A 3.5" **PC** floppy drive with its cable and power. An Amiga drive does not
   work yet.
 - 880 KB Amiga disks. HD disks (1.76 MB) are not supported yet.
@@ -46,12 +48,51 @@ A Greaseweazle F1 and a standard DrawBridge cannot see the drive's "disk
 change" signal: the motor turns for a moment every few seconds to look for a
 disk. Leave the drive empty for a few seconds between two disks.
 
+## Writing (DrawBridge)
+
+1. **F11 → Drives → Write real disks → On**, then **Save**. It counts from the
+   next start, like the Real floppy row (the adapter's port is set for it
+   then).
+2. The row says `On`, or `On (protected)` while the disk in the drive has its
+   write-protect tab open. The tab always counts: a protected disk stays
+   protected for the Amiga, and the DrawBridge firmware refuses to write to
+   it too.
+3. Write as on a real Amiga: Format, copy files, DiskCopy, a copier such as
+   X-Copy. The words the Amiga writes go to the disk as they are, in any
+   format, track by track.
+
+As on a real Amiga, the Amiga waits until each track is really on the disk
+(about half a second with the time to send it); a format takes about a
+minute and a half. Afterwards the track is read again from the disk.
+
+- **Use disks in good shape.** A worn disk takes what is written, but gives
+  it back with read errors, and a copier that checks each track then writes
+  it again. In the tests, old disks that were already hard to read did that.
+- **Do not take the disk out while the drive works.** A track that is not
+  written yet is lost, as on a real Amiga.
+- **Keep a copy** of disks that matter (an ADF) before writing to them.
+- **Without writing switched on** nothing changes: the disks stay read only.
+
+Tested on a Pi Zero 2 W (behind a USB 2.0 hub) and a Pi 400 with a DrawBridge
+Plus (firmware 1.9) and a PC drive, the copies read back on a PC and compared
+with the original byte by byte:
+- formatting, copying files, taking the disk out and putting it back;
+- DiskCopy: the copy is the original to the byte, except the root block, in
+  which DiskCopy itself puts the date of the copy;
+- X-Copy: the copy is the original to the byte.
+
+The log counts what went through: `[FDB] ... writes N (M failed)` on a Pi 3 or
+Zero 2 W, `[GW] state ...: ... writes N (M failed)` on a Pi 4, 400 or 500. A
+track that could not be written is named there.
+
 ## What does not work
 
 - **Rob Northen Copylock** (Cannon Fodder and others) and protections that
   measure bit timing, from the real disk or from an ADF. Use the WHDLoad
   version of such a game.
-- Writing.
+- Writing with a Greaseweazle (not yet).
+- Writes that must begin at the index (some copy protections): the track is
+  written where the head is, as AmigaDOS does.
 
 If something goes wrong, switch on **F11 → System → Log**, try again and send
 `amiga/sys/log.txt` with your adapter, its firmware and the drive (issue #54).

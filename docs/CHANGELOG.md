@@ -2,6 +2,10 @@
 
 Newest version at the top. Each section can be copied as it is into the text of a release.
 
+## v2.07
+
+- **Writing to real floppy disks with a DrawBridge** (beta, by katrav2; Pi 4, 400, 500, 3 and Zero 2 W). F11 → Drives → **Write real disks** (off by default, from the next start). The Amiga writes as on a real one: what it writes goes to the disk track by track, in any format, and it waits until each track is really written; the disk's write-protect tab always counts. Tested on a Pi Zero 2 W behind a USB hub and on a Pi 400 with a DrawBridge Plus: Format, file copies, DiskCopy and X-Copy, the copies read back on a PC and compared with the original byte by byte. Guide: [REAL-FLOPPY.md](REAL-FLOPPY.md#writing-drawbridge). Tests: `tests/test_db.c` (a made-up firmware turns what it is sent back into the bits on the disk), `tools/tests/realdrive` (`write`, on the PC with a real DrawBridge).
+
 ## v2.06
 
 - **The Amiga's sound on a Bluetooth speaker (Beta)** (Pi 3, Zero 2 W, 4 and 400; by galp49893-dot, [#100](https://github.com/simplemusic-repo/Pi4000/pull/100)). **F11 → Bluetooth → Search speakers** finds and pairs one, **Speaker** connects and disconnects it; it is kept next to the controllers, and may come back by itself after a restart. Paula only for now: no AHI, CD music or floppy sounds. Tried on a Pi 4 and a Pi 400 with one speaker (EDIFIER R1700BT); controllers at the same time and the Pi 3 are not tried yet. To make it possible, everything for the radio now leaves through a buffer, so nobody waits for it. [How to](https://github.com/simplemusic-repo/Pi4000/blob/main/docs/SETUP.md#a-bluetooth-speaker-beta-v206).
