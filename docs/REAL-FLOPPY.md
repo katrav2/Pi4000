@@ -46,7 +46,11 @@ comes from memory until the disk is changed.
 
 A Greaseweazle F1 and a standard DrawBridge cannot see the drive's "disk
 change" signal: the motor turns for a moment every few seconds to look for a
-disk. Leave the drive empty for a few seconds between two disks.
+disk. Leave the drive empty for a few seconds between two disks. With
+these, the tracks kept in memory are also read again from the disk each time
+the Amiga starts the motor after a pause of a second or more: a program that
+reads right after a swap (DiskCopy: "insert the disk, then click") gets the
+new disk's tracks, even before the swap has been noticed.
 
 ## Writing
 

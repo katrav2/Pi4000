@@ -4098,6 +4098,7 @@ int bm_real_wwant(const uint16_t **w, unsigned *n, unsigned *gen)
 }
 void bm_real_wdone(unsigned gen, int ok) { lock(); aga_disk_live_wdone(aga, real_drive, gen, ok); unlock(); }
 void bm_real_wprot(int wp) { lock(); aga_disk_live_wprot(aga, real_drive, wp); unlock(); }
+void bm_real_nochange(int on) { lock(); aga_disk_live_nochange(aga, real_drive, on); unlock(); }     /* Greaseweazle F1 */
 
 #ifdef FRF_VIRTUAL_AGA
 int aga_boot_insert_adf(int drive, const uint8_t *adf, uint32_t size, int wprot)

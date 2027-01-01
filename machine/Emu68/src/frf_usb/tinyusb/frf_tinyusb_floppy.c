@@ -27,6 +27,7 @@ extern int  bm_real_write(void) __attribute__((weak));                   /* writ
 extern int  bm_real_wwant(const uint16_t **w, unsigned *n, unsigned *gen) __attribute__((weak));
 extern void bm_real_wdone(unsigned gen, int ok) __attribute__((weak));
 extern void bm_real_wprot(int wp) __attribute__((weak));
+extern void bm_real_nochange(int on) __attribute__((weak));
 
 volatile int bm_gw_state;                    /* for the menu: enum gw_state (aga_hvs.c, bm_cfg.c) */
 
@@ -122,6 +123,7 @@ static void db_log_(const char *w, int a, int b, int d) { LOG("[DB] %s: %d %d %d
 static int fdb_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *g) { (void)c; return bm_real_wwant(w, n, g); }
 static void fdb_wdone(void *c, unsigned g, int ok) { (void)c; bm_real_wdone(g, ok); }
 static void fdb_wprot(void *c, int wp) { (void)c; bm_real_wprot(wp); }
+static void fdb_nochange(void *c, int on) { (void)c; if (bm_real_nochange) bm_real_nochange(on); }
 static unsigned fdb_tx_room(void *c) { (void)c; return tuh_cdc_write_available(fdb.idx); }
 static int fdb_writing(void) { return bm_real_write && bm_real_wwant && bm_real_write(); }
 static void db_reset_(void *c)               /* DTR off and on again: the Arduino starts anew (its reset hangs on DTR) */
@@ -157,7 +159,7 @@ static void fdb_setup(void)
 static void fdb_start(uint32_t ms)           /* the menu has a real drive: off it goes */
 {
     struct gw_io io = { .send = fdb_send, .want = fdb_want, .media = fdb_media, .room = fdb_room, .track = fdb_track,
-                        .log = fdb.db ? db_log_ : gw_log_, .reset = fdb.db ? db_reset_ : 0 };
+                        .log = fdb.db ? db_log_ : gw_log_, .reset = fdb.db ? db_reset_ : 0, .nochange = fdb_nochange };
     if (fdb_writing()) {                     /* writing: a DrawBridge (with CTS, set above) or a Greaseweazle */
         io.wwant = fdb_wwant; io.wdone = fdb_wdone; io.wprot = fdb_wprot; io.tx_room = fdb_tx_room;
     }

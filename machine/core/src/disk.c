@@ -238,6 +238,12 @@ void aga_disk_live_media(aga_t *a, int drive, int in)
     dr->changed = 1;
     dr->bitpos = 0; dr->bitcnt = 0; dr->pos = 0;
 }
+void aga_disk_live_nochange(aga_t *a, int drive, int on)
+{
+    disk_drive_t *dr = &a->dsk->drv[drive];
+    dr->live_nochg = on ? 1 : 0;
+    dr->live_moff = a->dsk->lines;
+}
 int aga_disk_wprot(const aga_t *a, int drive)
 {
     return a && a->dsk && drive >= 0 && drive < AGA_MAX_DRIVES ? a->dsk->drv[drive].wprot : 1;
@@ -503,8 +509,16 @@ void aga_disk_cia_prb(aga_t *a, uint8_t prb)
         if (sel && !dr->inserted) continue;
 #endif
         if (sel && d->selected < 0) d->selected = i;
-        if (sel && !was_sel)
+        if (sel && !was_sel) {
+            int was = dr->motor;
             dr->motor = !(prb & 0x80);                       /* MTR se pamti na silaznom rubu SEL-a */
+            if (dr->live && was && !dr->motor) dr->live_moff = d->lines;
+            if (dr->live && dr->live_nochg && !was && dr->motor && d->lines - dr->live_moff >= 15625u) {
+                /* Pi4000: no disk change line - another disk may be in by now (DiskCopy:
+                   "insert the disk, then click"). What is kept is read again from the disk. */
+                for (int t = 0; t < AGA_LIVE_TRACKS; t++) { dr->live_bad[t] = 0; dr->live_bits[t] = 0; }
+            }
+        }
         dr->side = (prb & 0x04) ? 0 : 1;
         if (sel && (old & 1) && !(prb & 1)) {                /* silazni rub STEP-a */
             int at = dr->cyl;
@@ -671,6 +685,7 @@ void dsk_line_tick(aga_t *a)
 {
     disk_t *d = a->dsk;
     if (!d) return;
+    d->lines++;
     /* Complete queued mechanical changes even when no drive is spinning. */
     for (int i=0;i<AGA_MAX_DRIVES;i++) {
         disk_drive_t *pd=&d->drv[i];

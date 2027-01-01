@@ -313,6 +313,7 @@ void gw_run(struct gw *g, uint32_t ms)
         ASK(1, C_PIN, 34);                                    /* only some models can read it: not the F1 */
         g->nopin = g->ack == A_BADPIN;
         if (g->nopin) say(g, "no disk change line (pin 34): disks are found by the index pulses", 0, 0, 0);
+        if (g->io.nochange) g->io.nochange(g->io.c, g->nopin);
         g->state = g->had ? GW_DISK : GW_NO_DISK; g->had = 0; g->seen = ms; g->cyl = 0; g->motor = 0; g->idle = ms; g->other = -1;
 
         for (;;) {

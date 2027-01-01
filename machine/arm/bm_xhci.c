@@ -918,6 +918,7 @@ extern int  bm_real_write(void) __attribute__((weak));                   /* writ
 extern int  bm_real_wwant(const uint16_t **w, unsigned *n, unsigned *gen) __attribute__((weak));
 extern void bm_real_wdone(unsigned gen, int ok) __attribute__((weak));
 extern void bm_real_wprot(int wp) __attribute__((weak));
+extern void bm_real_nochange(int on) __attribute__((weak));
 static int gwu_writing(void) { return bm_real_write && bm_real_wwant && bm_real_write(); }
 static uint32_t gwu_ms(void) { return (uint32_t)(now() / (hz() / 1000u)); }
 static void gwu_send(void *c, const uint8_t *b, unsigned n)
@@ -939,6 +940,7 @@ static unsigned gwu_tx_room(void *c) { (void)c; uint32_t f = gwu.oinfl; return f
 static int gwu_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *g) { (void)c; return bm_real_wwant(w, n, g); }
 static void gwu_wdone(void *c, unsigned g, int ok) { (void)c; bm_real_wdone(g, ok); }
 static void gwu_wprot(void *c, int wp) { (void)c; bm_real_wprot(wp); }
+static void gwu_nochange(void *c, int on) { (void)c; if (bm_real_nochange) bm_real_nochange(on); }
 static int gwu_want(void *c, int *m) { (void)c; return bm_real_want(m); }
 static void gwu_media(void *c, int in) { (void)c; bm_real_media(in); }
 static uint8_t *gwu_room(void *c, int t) { (void)c; return bm_real_room(t); }
@@ -1076,7 +1078,7 @@ static int gwu_probe(struct dev *d, const uint8_t *c, uint32_t total, uint8_t cf
     gwu.in_bad = gwu.out_bad = 0; gwu.oat = 0; gwu.oinfl = 0; gwu.stat_at = 0; gwu.stat_ops = 0;
     gwu.db = db;
     struct gw_io io = { .send = gwu_send, .want = gwu_want, .media = gwu_media, .room = gwu_room, .track = gwu_track,
-                        .log = db ? dbu_log : gwu_log, .reset = db ? dbu_reset : 0 };
+                        .log = db ? dbu_log : gwu_log, .reset = db ? dbu_reset : 0, .nochange = gwu_nochange };
     if (gwu_writing()) {                     /* writing: a DrawBridge (with CTS, set above) or a Greaseweazle */
         io.wwant = gwu_wwant; io.wdone = gwu_wdone; io.wprot = gwu_wprot; io.tx_room = gwu_tx_room;
         LOG("[GW] %s: writing on%s\n", db ? "DrawBridge" : "Greaseweazle", db ? " (CTS flow control)" : "");

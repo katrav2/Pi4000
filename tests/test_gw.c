@@ -37,6 +37,7 @@ static int io_wwant(void *c, const uint16_t **w, unsigned *n, unsigned *gen) { (
 static int wdone_n, wdone_ok;
 static void io_wdone(void *c, unsigned gen, int ok) { (void)c; wdone_n++; wdone_ok = ok; aga_disk_live_wdone(&A, 0, gen, ok); }
 static void io_wprot(void *c, int wp) { (void)c; aga_disk_live_wprot(&A, 0, wp); }
+static void io_nochange(void *c, int on) { (void)c; aga_disk_live_nochange(&A, 0, on); }
 static void run(uint32_t n)
 {
     for (uint32_t e = ms + n; (int32_t)(e - ms) > 0; ms++) {
@@ -118,7 +119,7 @@ int main(void)
     static uint8_t store[AGA_LIVE_TRACKS * AGA_LIVE_STRIDE];
     CHECK(aga_disk_insert(&A, 0, adfA, sizeof adfA, 0) == 0 && aga_disk_live(&A, 0, store) == 0);
     CHECK(aga_disk_insert(&A, 0, adfA, sizeof adfA, 0) == -5 && aga_disk_swap(&A, 0, adfA, sizeof adfA, 0) == -5);
-    struct gw_io io = { 0, drv_send, io_want, io_media, io_room, io_track, io_log, 0 };
+    struct gw_io io = { 0, drv_send, io_want, io_media, io_room, io_track, io_log, 0, 0, 0, 0, 0, io_nochange };
     CHECK(sizeof store / GW_STRIDE == GW_TRACKS);
     gw_init(&G, &io, bits);
     prbw(0xff);
@@ -199,6 +200,15 @@ int main(void)
     disk_in = 0; seek(90); dma(12800, 1, 0x10000, 1500); run(6000); CHECK(G.state == GW_NO_DISK && !aga_disk_inserted(&A, 0));     /* pulled out while reading */
     /* swapped while the Amiga reads nothing, with no empty drive in between: the sectors under the head say so */
     disk_in = adfA; run(4000); CHECK(G.state == GW_DISK); seek(21); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, 21, 0x10000, 12800) == 11);
+    {   /* DiskCopy: "insert the source, click": the motor off a while, the disk swapped, and the Amiga reads at once -
+           before the F1 can have seen it. What was kept is read anew from the disk */
+        seek(0); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, 0, 0x10000, 12800) == 11);
+        prbw(0xff); prbw(0xf7); prbw(0xff); run(1200);               /* motor off */
+        disk_in = adfB; prbw(0x77);                                  /* swapped, motor on, read */
+        seek(0); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfB, 0, 0x10000, 12800) == 11);
+        run(9000); prbw(0xff); prbw(0xf7); prbw(0xff); run(1200); disk_in = adfA; run(9000); CHECK(G.state == GW_DISK);
+        prbw(0x77); seek(21); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfA, 21, 0x10000, 12800) == 11);
+    }
     prbw(0xff); prbw(0xf7); prbw(0xff); media_n = 0;
     disk_in = adfB; run(9000); CHECK(media_n == 2 && G.state == GW_DISK && aga_disk_inserted(&A, 0));
     prbw(0x77); seek(21); CHECK(dma(12800, 1, 0x10000, 6000) && good_sectors(adfB, 21, 0x10000, 12800) == 11);

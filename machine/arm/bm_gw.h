@@ -31,6 +31,7 @@ struct gw_io {
     void (*wdone)(void *c, unsigned gen, int ok);                                 /* it is on the disk, or not */
     void (*wprot)(void *c, int wp);          /* the disk's write-protect tab, each time it is seen */
     unsigned (*tx_room)(void *c);            /* bytes send() takes at once now; 0 pointer: any */
+    void (*nochange)(void *c, int on);       /* no disk change line: what is kept is read anew at each motor start; may be 0 */
 };
 
 struct gw {

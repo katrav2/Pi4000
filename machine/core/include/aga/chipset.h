@@ -260,6 +260,8 @@ int      aga_disk_live_wwant(aga_t *a, int drive, const uint16_t **words, unsign
 void     aga_disk_live_wdone(aga_t *a, int drive, unsigned gen, int ok);    /* it is on the disk (or not): DSKBLK. A disk
                                                                               change keeps it: it goes to the next disk in */
 int      aga_disk_wprot(const aga_t *a, int drive);                         /* what the Amiga sees: 1 write protected */
+void     aga_disk_live_nochange(aga_t *a, int drive, int on);               /* the adapter cannot see a disk change: what is
+                                                                              kept is read anew when the motor comes on again */
 int      aga_disk_inserted(const aga_t *a, int drive);
 int      aga_disk_active(const aga_t *a);
 const uint8_t *aga_disk_image(const aga_t *a, int drive, uint32_t *size, int *dirty);

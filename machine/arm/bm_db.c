@@ -277,6 +277,7 @@ void db_run(struct db *g, uint32_t ms)
             }
         }
         db_say(g, "firmware (major, minor, pin 34)", g->major, g->minor, g->adv);
+        if (g->io.nochange) g->io.nochange(g->io.c, !g->adv);      /* without pin 34 a swap is seen late */
         DSLEEP(5);
         if (g->major < 1 || (g->major == 1 && g->minor < 8)) {
             db_lost(g);
