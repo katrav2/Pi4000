@@ -61,7 +61,7 @@ struct gw {
     unsigned wgen, wn, wbit, wtot;
     const uint16_t *ww;
     uint32_t wacc; int32_t wsp; uint8_t wfill0;
-    uint32_t writes, wfails;
+    uint32_t writes, wfails, wnodisk;        /* wnodisk: ms since a write waits with no disk in, 0 none */
 };
 #define GW_RAW 20480u                        /* a turn and what comes after it */
 

@@ -88,6 +88,7 @@ static int good_sectors(const uint8_t *want, int t, uint32_t at_, int words)   /
 static uint16_t cw(uint32_t a) { return chip_rd16(&A, a); }
 /* the Amiga writes track t of adf as trackdisk lays it out: the gap first, then the
    11 sectors up to the very end of the words. *early: DSKBLK before the adapter was done */
+static uint32_t wlimit = 8000;
 static int wdma(uint8_t *adf, int t, int *early)
 {
     uint8_t *was = disk_in; unsigned keep = wr_n[t];
@@ -101,7 +102,7 @@ static int wdma(uint8_t *adf, int t, int *early)
     dsk_write(&A, DSKLEN, (uint16_t)(0xC000 | words)); dsk_write(&A, DSKLEN, (uint16_t)(0xC000 | words));
     uint32_t t0 = ms; while (A.dsk->dma_active && ms - t0 < 3000) run(1);
     *early = blk && wdone_n == before;
-    t0 = ms; while (!blk && ms - t0 < 8000) run(1);
+    t0 = ms; while (!blk && ms - t0 < wlimit) run(1);
     dsk_write(&A, DSKLEN, 0);
     return blk;
 }
@@ -238,6 +239,16 @@ int main(void)
             d_wp = 1; { int before = w_count; CHECK(wdma(adfC, 71, &early) && !early && !wdone_ok && w_count == before); }
             CHECK(wprot_seen() && track_ok(adfB, 71));
             d_wp = 0;
+            if (np) {    /* DiskCopy's swap on an F1: the drive empty, the new disk in, and the Amiga writes before the F1 has seen it */
+                prbw(0xff); disk_in = 0; run(6000); disk_in = adfB; run(6000); CHECK(G.state == GW_DISK && !wprot_seen());   /* the source, writable */
+                hang_noidx = 1;                                            /* as the real F1: it waits, until Pi4000 gives up after 6 s */
+                disk_in = 0; for (int i = 0; i < 20000 && !(G.probe && G.stream); i++) run(1);      /* it looks for the index of an empty drive */
+                CHECK(G.probe && G.stream); run(500); disk_in = adfA; prbw(0x77);
+                wlimit = 30000; { int before = w_count; CHECK(wdma(adfC, 3, &early) && !early && wdone_ok && w_count == before + 1); } wlimit = 8000;
+                hang_noidx = 0;
+                CHECK(G.state == GW_DISK && track_ok(adfC, 3));
+                printf("  a swap seen late: the track went to the new disk\n");
+            }
             memset(wr_n, 0, sizeof wr_n);
         }
         nopin34 = 0;

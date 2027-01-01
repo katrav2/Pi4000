@@ -196,6 +196,17 @@ static unsigned gw_wflux(struct gw *g, uint8_t *out, unsigned room)
 }
 /* ---- commands ------------------------------------------------------------ */
 static void say(struct gw *g, const char *t, int a, int b, int d) { if (g->io.log) g->io.log(t, a, b, d); }
+/* no disk in: a track the Amiga wrote waits for the next one, 5 s at most */
+static void gw_nodisk(struct gw *g, uint32_t ms)
+{
+    const uint16_t *w; unsigned n, gen;
+    if (!g->io.wwant || g->io.wwant(g->io.c, &w, &n, &gen) < 0) { g->wnodisk = 0; return; }
+    if (!g->wnodisk) { g->wnodisk = ms | 1u; return; }
+    if (ms - g->wnodisk < 5000u) return;
+    say(g, "write: no disk for it (track)", g->io.wwant(g->io.c, &w, &n, &gen), 0, 0);
+    g->writes++; g->wfails++; g->wnodisk = 0;
+    g->io.wdone(g->io.c, gen, 0);
+}
 static void command(struct gw *g, uint32_t ms, const uint8_t *p, unsigned n, unsigned extra)
 {
     uint8_t b[16];
@@ -252,6 +263,7 @@ void gw_init(struct gw *g, const struct gw_io *io, uint8_t *bits)
 
 void gw_run(struct gw *g, uint32_t ms)
 {
+    if (g->state != GW_DISK) gw_nodisk(g, ms); else g->wnodisk = 0;
     if (g->dead || ((g->busy || g->stream) && ms - g->sent > 6000u)) {      /* an answer that never came, or the wrong one */
         say(g, "no answer, starting again (command, dead)", g->cmd, g->dead, 0);
         restart(g);

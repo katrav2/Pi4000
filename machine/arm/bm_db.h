@@ -38,7 +38,7 @@ struct db {
     /* a track the Amiga wrote: coded for '}' into bits (nothing is read meanwhile) */
     int wtrack, wok;
     unsigned wgen, wlen, wpos;
-    uint32_t writes, wfails;
+    uint32_t writes, wfails, wnodisk;        /* wnodisk: ms since a write waits with no disk in, 0 none */
 };
 void db_init(struct db *g, const struct gw_io *io, uint8_t *bits);     /* plugged in; bits: 2 * GW_RAW bytes */
 void db_rx(struct db *g, const uint8_t *b, unsigned n, uint32_t ms);

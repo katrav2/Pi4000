@@ -360,7 +360,7 @@ int main(void)
         prbw(0xff); disk_in = 0; run(3000); d_wp = 0; disk_in = adfB; run(2000); prbw(0x77); CHECK(!wprot_seen());
         d_wp = 1; { int before = w_count; CHECK(wdma(adfC, 71, &early) && !early && !wdone_ok && w_count == before); }
         CHECK(wprot_seen() && track_ok(adfB, 71));
-        /* pulled out while a track is being written: DSKBLK all the same */
+        /* the disk changed while a track is being written: it goes to the one that is in */
         prbw(0xff); disk_in = 0; run(3000); d_wp = 0; disk_in = adfB; run(2000); prbw(0x77);
         tx_room = 10; d_there = 1;
         {   uint8_t *was = disk_in; disk_in = adfC; make_track(90); disk_in = was;
@@ -370,7 +370,10 @@ int main(void)
             while (A.dsk->dma_active) run(1);
             for (int i = 0; i < 3000 && !(G.wtrack == 90 && G.wpos > 100); i++) run(1);     /* a read of that track may come first */
             CHECK(!blk && G.wtrack == 90 && G.wpos < G.wlen);
-            io_media(0, 0); CHECK(blk); dsk_write(&A, DSKLEN, 0); }
+            io_media(0, 0); io_media(0, 1); CHECK(!blk);          /* a swap told late (as a Greaseweazle F1 does): the track is kept */
+            for (int i = 0; i < 8000 && !blk; i++) run(1);
+            CHECK(blk && wdone_ok); dsk_write(&A, DSKLEN, 0); }
+        CHECK(track_ok(adfC, 90));                                  /* ... and is on the disk that is in */
         tx_room = 1024;
         /* writing switched off: protected for the Amiga whatever the tab */
         drv_reset(0); db_init(&G, &wio, bits); run(6000); prbw(0xff); disk_in = 0; run(3000); disk_in = adfB; run(2000); prbw(0x77);

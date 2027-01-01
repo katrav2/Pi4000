@@ -18,7 +18,7 @@ static void tlong(uint32_t v) { for (int i = 30; i >= 0; i -= 2) { int b = v >> 
 static uint32_t be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 /* what CMD_WRITE_FLUX put on the disk: the bits of a track, as the pulses fell */
 static uint8_t wr_bits[168][16000]; static unsigned wr_n[168];
-static int d_wp, w_status, w_count, w_on, w_t, w_two; static unsigned w_bit, w_bytes, w_max;
+static int d_wp, w_status, w_count, w_on, w_t, w_two, hang_noidx;   /* hang_noidx: as a real F1, a read with no disk never ends */ static unsigned w_bit, w_bytes, w_max;
 static void make_track(int t)                /* as trackdisk writes it, begun anywhere */
 {
     memset(tb, 0, sizeof tb); tn = 0; lastb = 0;
@@ -117,7 +117,7 @@ static void drv_send(void *cx, const uint8_t *b, unsigned n)
     case 3: d_head = b[2]; break;
     case 6: CHECK(b[2] == d_unit); if (b[3] && !d_motor) ms += 750; d_motor = b[3]; break;
     case 7: CHECK(d_motor && here); put(7); put(0); status_ = 0;
-        if (!disk_in) { status_ = 2; put(0); return; }
+        if (!disk_in) { status_ = 2; if (!hang_noidx) put(0); return; }
         read_flux(b[6] | b[7] << 8, b[8] | b[9] << 8 | b[10] << 16 | (uint32_t)b[11] << 24); return;
     case 9: ack = status_; break;
     case 12: d_unit = b[2]; break;

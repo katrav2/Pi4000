@@ -179,6 +179,17 @@ unsigned db_precomp(uint8_t *out, unsigned room, const uint16_t *words, unsigned
 }
 /* ---- commands ------------------------------------------------------------ */
 static void db_say(struct db *g, const char *t, int a, int b, int d) { if (g->io.log) g->io.log(t, a, b, d); }
+/* no disk in: a track the Amiga wrote waits for the next one, 5 s at most */
+static void db_nodisk(struct db *g, uint32_t ms)
+{
+    const uint16_t *w; unsigned n, gen;
+    if (!g->io.wwant || g->io.wwant(g->io.c, &w, &n, &gen) < 0) { g->wnodisk = 0; return; }
+    if (!g->wnodisk) { g->wnodisk = ms | 1u; return; }
+    if (ms - g->wnodisk < 5000u) return;
+    db_say(g, "write: no disk for it (track)", g->io.wwant(g->io.c, &w, &n, &gen), 0, 0);
+    g->writes++; g->wfails++; g->wnodisk = 0;
+    g->io.wdone(g->io.c, gen, 0);
+}
 /* after a '^' that found a disk: its write-protect tab, for the Amiga */
 static void db_tab(struct db *g) { if (g->io.wprot && g->have >= 2 && g->got[0] == '1') g->io.wprot(g->io.c, g->got[1] == '1'); }
 static void db_cmd(struct db *g, uint32_t ms, const uint8_t *p, unsigned n, unsigned need)
@@ -236,6 +247,7 @@ void db_init(struct db *g, const struct gw_io *io, uint8_t *bits)
 }
 void db_run(struct db *g, uint32_t ms)
 {
+    if (g->state != GW_DISK) db_nodisk(g, ms); else g->wnodisk = 0;
     if (g->dead || ((g->busy || g->stream) && !g->sync && ms - g->sent > (g->ending ? 1500u : 10000u))) {     /* an answer that never came */
         db_say(g, "no answer, starting again (command, dead)", g->cmd, g->dead, 0);
         if (g->state == GW_DISK) g->had = 1;

@@ -227,8 +227,12 @@ void aga_disk_live_media(aga_t *a, int drive, int in)
     disk_drive_t *dr = &a->dsk->drv[drive];
     if (!dr->live) return;
     for (int i = 0; i < AGA_LIVE_TRACKS; i++) { dr->live_bits[i] = 0; dr->live_bad[i] = 0; }
-    if (dr->live_wstate == 2) aga_logf(a, "disk: DF%d: disk out before track %d was written", drive, dr->live_wtrack);
-    live_wend(a, dr);
+    /* a track handed to the adapter stays with it: it goes to the disk that is
+       in when it can, as the Amiga's DMA writes to whatever disk is in. An
+       adapter without pin 34 (Greaseweazle F1) sees a swap only seconds late,
+       and the Amiga may have written to the new disk by then. If none comes,
+       the adapter lets it go (aga_disk_live_wdone, not written). */
+    if (dr->live_wstate == 1) dr->live_wstate = 0;
     dr->wprot = 1;                   /* until the adapter has seen the tab of this one */
     dr->inserted = in;
     dr->changed = 1;
