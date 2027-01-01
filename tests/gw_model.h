@@ -117,7 +117,12 @@ static void drv_send(void *cx, const uint8_t *b, unsigned n)
     case 3: d_head = b[2]; break;
     case 6: CHECK(b[2] == d_unit); if (b[3] && !d_motor) ms += 750; d_motor = b[3]; break;
     case 7: CHECK(d_motor && here); put(7); put(0); status_ = 0;
-        if (!disk_in) { status_ = 2; if (!hang_noidx) put(0); return; }
+        if (!disk_in) {
+            uint32_t ticks = b[2] | b[3] << 8 | b[4] << 16 | (uint32_t)b[5] << 24;
+            if (!hang_noidx) { status_ = 2; put(0); return; }
+            if (!ticks) return;              /* a real F1 waits for an index for good */
+            ms += ticks / (HZ / 1000u); put(0); return;      /* the time ran out: the stream ends, no index in it */
+        }
         read_flux(b[6] | b[7] << 8, b[8] | b[9] << 8 | b[10] << 16 | (uint32_t)b[11] << 24); return;
     case 9: ack = status_; break;
     case 12: d_unit = b[2]; break;

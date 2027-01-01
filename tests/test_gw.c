@@ -251,12 +251,16 @@ int main(void)
             d_wp = 0;
             if (np) {    /* DiskCopy's swap on an F1: the drive empty, the new disk in, and the Amiga writes before the F1 has seen it */
                 prbw(0xff); disk_in = 0; run(6000); disk_in = adfB; run(6000); CHECK(G.state == GW_DISK && !wprot_seen());   /* the source, writable */
-                hang_noidx = 1;                                            /* as the real F1: it waits, until Pi4000 gives up after 6 s */
-                disk_in = 0; for (int i = 0; i < 20000 && !(G.probe && G.stream); i++) run(1);      /* it looks for the index of an empty drive */
-                CHECK(G.probe && G.stream); run(500); disk_in = adfA; prbw(0x77);
+                hang_noidx = 1;                                            /* as the real F1: no index, no end - but for the time given */
+                disk_in = 0; run(1500); disk_in = adfA; prbw(0x77);
                 wlimit = 30000; { int before = w_count; CHECK(wdma(adfC, 3, &early) && !early && wdone_ok && w_count == before + 1); } wlimit = 8000;
-                hang_noidx = 0;
                 CHECK(G.state == GW_DISK && track_ok(adfC, 3));
+                /* the source protected, swapped for a writable disk at once, the motor on: the tab is read first */
+                prbw(0xff); disk_in = 0; run(7000); CHECK(G.state == GW_NO_DISK); d_wp = 1; disk_in = adfB; run(7000); CHECK(G.state == GW_DISK && aga_disk_wprot(&A, 0));
+                prbw(0xff); prbw(0xf7); prbw(0xff); run(1200);
+                d_wp = 0; disk_in = adfA; prbw(0x77); run(60); CHECK(!wprot_seen());
+                { int before = w_count; CHECK(wdma(adfC, 5, &early) && !early && wdone_ok && w_count == before + 1); }
+                hang_noidx = 0;
                 printf("  a swap seen late: the track went to the new disk\n");
             }
             memset(wr_n, 0, sizeof wr_n);

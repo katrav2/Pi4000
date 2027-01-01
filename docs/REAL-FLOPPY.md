@@ -50,7 +50,8 @@ disk. Leave the drive empty for a few seconds between two disks. With
 these, the tracks kept in memory are also read again from the disk each time
 the Amiga starts the motor after a pause of a second or more: a program that
 reads right after a swap (DiskCopy: "insert the disk, then click") gets the
-new disk's tracks, even before the swap has been noticed.
+new disk's tracks, even before the swap has been noticed. The disk's
+write-protect tab is read again at that moment too.
 
 ## Writing
 

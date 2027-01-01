@@ -323,7 +323,10 @@ void gw_run(struct gw *g, uint32_t ms)
                 g->probe = g->motor ? 2 : 1;                  /* 2: it was running, and goes on */
                 if (!g->motor) { ASK(0, C_MOTOR, (uint8_t)g->unit, 1); g->motor = 1; }
                 g->nbits = g->nidx = g->end = 0; g->nop = 0; g->since = 0; g->phase = 0; g->clock = g->cell;
-                ASK(0, C_READ, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0);    /* a turn: index to index */
+                {   /* a turn: index to index, 450 ms at most - an empty drive is seen then, not after 6 s */
+                    uint32_t l = g->hz / 100u * 45u;
+                    ASK(0, C_READ, (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)(l >> 16), (uint8_t)(l >> 24), 2, 0, 0, 0, 0, 0);
+                }
                 if (g->ack == A_OK) WAIT(!g->stream);
                 ASK(0, C_STATUS);
                 g->present = g->ack == A_OK && g->nidx >= 1;
@@ -432,6 +435,14 @@ void gw_run(struct gw *g, uint32_t ms)
                 else if (g->other >= 0 && g->io.room(g->io.c, g->other)) g->track = g->other;     /* the other side, while the head is there */
                 else { g->track = -1; g->other = -1; }
                 if (m || g->track >= 0) g->idle = ms;
+                if (m && !g->amotor && g->nopin && g->io.wprot) g->tabnow = 1;
+                g->amotor = m;
+            }
+            if (g->tabnow) {                                  /* no pin 34: the Amiga starts its motor - another disk may be in, its tab first */
+                g->tabnow = 0;
+                ASK(0, C_SELECT, (uint8_t)g->unit);
+                ASK(1, C_PIN, 28);
+                if (g->ack == A_OK) g->io.wprot(g->io.c, !g->got[2]);
             }
             if (g->track < 0) {
                 if (g->motor && ms - g->idle > 2500u) {       /* the Amiga's motor has been off for a while */
@@ -473,13 +484,15 @@ void gw_run(struct gw *g, uint32_t ms)
             g->best = -1; g->best_bits = 0;
             for (g->tries = 0; g->tries < 4; g->tries++) {
                 g->nbits = g->nidx = g->end = 0; g->nop = 0; g->since = 0; g->phase = 0; g->clock = g->cell;
-                {   /* until the second index and 27.5 ms more, for join() */
-                    uint32_t l = g->hz / 1000u * 55u / 2u;
-                    ASK(0, C_READ, 0, 0, 0, 0, 2, 0, (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)(l >> 16), (uint8_t)(l >> 24));
+                {   /* until the second index and 27.5 ms more, for join(); 700 ms at most: no disk, no wait */
+                    uint32_t l = g->hz / 1000u * 55u / 2u, m = g->hz / 100u * 70u;
+                    ASK(0, C_READ, (uint8_t)m, (uint8_t)(m >> 8), (uint8_t)(m >> 16), (uint8_t)(m >> 24), 2, 0,
+                        (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)(l >> 16), (uint8_t)(l >> 24));
                 }
                 if (g->ack == A_OK) WAIT(!g->stream);
                 ASK(0, C_STATUS);
                 g->reads++;
+                if (g->ack == A_OK && !g->nidx) g->ack = A_NOINDEX;   /* the time ran out without an index: no disk */
                 if (g->ack == A_NOINDEX) break;
                 if (g->ack == A_OK && g->nidx >= 2) {
                     unsigned n = join(g, g->bits, g->nbits, g->end);

@@ -59,6 +59,7 @@ struct gw {
     uint32_t reads, retries;
     /* a track the Amiga wrote, sent as flux times while it is coded (two bytes a pulse: no room for all of it) */
     int wtrack, wok, wstat, wend, wpc, wpl;   /* wpl: pin 28 as last read, 0: protected */
+    int amotor, tabnow;                      /* the Amiga's motor as last seen; read the tab now (no pin 34) */
     unsigned wgen, wn, wbit, wtot;
     const uint16_t *ww;
     uint32_t wacc; int32_t wsp; uint8_t wfill0;

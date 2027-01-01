@@ -378,6 +378,13 @@ void db_run(struct db *g, uint32_t ms)
                 else if (g->other >= 0 && g->io.room(g->io.c, g->other)) g->track = g->other;     /* the other side, while the head is there */
                 else { g->track = -1; g->other = -1; }
                 if (m || g->track >= 0) g->idle = ms;
+                if (m && !g->amotor && !g->adv && g->io.wprot) g->tabnow = 1;
+                g->amotor = m;
+            }
+            if (g->tabnow) {                                  /* no pin 34: the Amiga starts its motor - another disk may be in, its tab first */
+                g->tabnow = 0;
+                DASK(1, '$');                                 /* '1' write protected, '#' not */
+                if (g->have >= 1 && (g->got[0] == '1' || g->got[0] == '#')) g->io.wprot(g->io.c, g->got[0] == '1');
             }
             if (g->track < 0) {
                 if (g->motor && ms - g->idle > 2500u) {       /* the Amiga's motor has been off for a while */

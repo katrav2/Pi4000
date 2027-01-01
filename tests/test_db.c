@@ -124,6 +124,7 @@ static void fw_byte(int c)
     case '+': if (!d_on) ms += 750; d_on = 1; put('1'); break;
     case '-': d_on = 0; put('1'); break;
     case '^': { int in = disk_in && d_there && !(liar && liar-- == 1); if (!d_adv) ms += in ? 10 : d_on ? 216 : 1000; put(in ? '1' : '#'); put(d_wp ? '1' : '#'); break; }
+    case '$': put(disk_in && d_wp ? '1' : '#'); break;
     case '}':
         if (!d_on) { put('0'); break; }
         put('1'); if (d_wp) { put('N'); break; }
@@ -375,6 +376,13 @@ int main(void)
             CHECK(blk && wdone_ok); dsk_write(&A, DSKLEN, 0); }
         CHECK(track_ok(adfC, 90));                                  /* ... and is on the disk that is in */
         tx_room = 1024;
+        /* a DrawBridge without pin 34: the source protected, swapped for a writable disk at once, the motor on: its tab first */
+        d_adv = 0; drv_reset(0); db_init(&G, &wio, bits); io_media(0, 0); run(6000);
+        prbw(0xff); d_wp = 1; disk_in = adfB; run(4000); prbw(0x77); CHECK(G.state == GW_DISK && wprot_seen());
+        prbw(0xff); prbw(0xf7); prbw(0xff); run(1200);
+        d_wp = 0; disk_in = adfA; prbw(0x77); run(60); CHECK(!wprot_seen());
+        { int before = w_count; CHECK(wdma(adfC, 5, &early) && !early && wdone_ok && w_count == before + 1); }
+        d_adv = 1;
         /* writing switched off: protected for the Amiga whatever the tab */
         drv_reset(0); db_init(&G, &wio, bits); run(6000); prbw(0xff); disk_in = 0; run(3000); disk_in = adfB; run(2000); prbw(0x77);
         CHECK(G.state == GW_DISK && !wprot_seen());
