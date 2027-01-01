@@ -4,7 +4,7 @@ Newest version at the top. Each section can be copied as it is into the text of 
 
 ## v2.07
 
-- **Writing to real floppy disks with a DrawBridge** (beta, by katrav2; Pi 4, 400, 500, 3 and Zero 2 W). F11 → Drives → **Write real disks** (off by default, from the next start). The Amiga writes as on a real one: what it writes goes to the disk track by track, in any format, and it waits until each track is really written; the disk's write-protect tab always counts. Tested on a Pi Zero 2 W behind a USB hub and on a Pi 400 with a DrawBridge Plus: Format, file copies, DiskCopy and X-Copy, the copies read back on a PC and compared with the original byte by byte. Guide: [REAL-FLOPPY.md](REAL-FLOPPY.md#writing-drawbridge). Tests: `tests/test_db.c` (a made-up firmware turns what it is sent back into the bits on the disk), `tools/tests/realdrive` (`write`, on the PC with a real DrawBridge).
+- **Writing to real floppy disks with a DrawBridge or a Greaseweazle** (beta, by katrav2; Pi 4, 400, 500, 3 and Zero 2 W). F11 → Drives → **Write real disks** (off by default, from the next start). The Amiga writes as on a real one: what it writes goes to the disk track by track, in any format, and it waits until each track is really written; the disk's write-protect tab always counts. Tested on a Pi Zero 2 W behind a USB hub and on a Pi 400 with a DrawBridge Plus and a Greaseweazle F1: Format, file copies, DiskCopy and X-Copy, the copies read back on a PC and compared with the original byte by byte. Guide: [REAL-FLOPPY.md](REAL-FLOPPY.md#writing). Tests: `tests/test_db.c` and `tests/test_gw.c` (a made-up firmware turns what it is sent back into the bits on the disk), `tools/tests/realdrive` (`write`, on the PC with a real adapter).
 
 ## v2.06
 
